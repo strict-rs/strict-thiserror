@@ -13,6 +13,7 @@ use crate::Private;
 pub(super) fn expand(input: &DeriveInput, error: &syn::Error) -> TokenStream {
   let ty = call_site_ident(&input.ident);
   let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+  let predicates = input.generics.where_clause.as_ref().map(|clause| &clause.predicates);
 
   let diagnostic = error.to_compile_error();
 
@@ -20,11 +21,12 @@ pub(super) fn expand(input: &DeriveInput, error: &syn::Error) -> TokenStream {
       #diagnostic
 
       #[automatically_derived]
-      impl #impl_generics ::thiserror::#Private::Error for #ty #ty_generics #where_clause
+      impl #impl_generics ::thiserror::#Private::Error for #ty #ty_generics
       where
           // Work around trivial bounds being unstable.
           // https://github.com/rust-lang/rust/issues/48214
           for<'workaround> #ty #ty_generics: ::core::fmt::Debug,
+          #predicates
       {}
 
       #[automatically_derived]

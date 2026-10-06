@@ -27,3 +27,633 @@ impl crate::ErrorExpansion for syn::DeriveInput {
     }
   }
 }
+
+/// Native declaration and expansion evidence for validation, diagnostics, and fallback bounds.
+#[cfg(test)]
+mod tests {
+  use std::fmt;
+
+  use proc_macro2::TokenStream;
+  use quote::quote;
+  use strict_test_support::PredicateFailure;
+  use strict_test_support::ensure_that;
+  use syn::DeriveInput;
+  use syn::File;
+  use syn::Item;
+  use syn::ItemImpl;
+  use syn::LitStr;
+
+  /// One complete original input and every native operation outcome used by its assertion.
+  struct ExpansionObservation {
+    /// Original declaration tokens remain available when their parser rejects them.
+    fixture:     TokenStream,
+    /// Exact primary diagnostic, or absence for a supported declaration.
+    expected:    Option<&'static str>,
+    /// Original parsed declaration and its native parsing failure.
+    declaration: syn::Result<DeriveInput>,
+    /// Complete emitted tokens remain intact when generated syntax cannot be parsed.
+    emitted:     syn::Result<TokenStream>,
+    /// Complete parsed implementations or native generated-syntax failure.
+    parsed:      syn::Result<File>,
+    /// Original compiler-diagnostic literals and their native parsing outcomes.
+    diagnostics: Vec<syn::Result<LitStr>>,
+  }
+
+  impl fmt::Debug for ExpansionObservation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+      formatter
+        .debug_struct("ExpansionObservation")
+        .field("fixture", &self.fixture)
+        .field("expected", &self.expected)
+        .field("declaration", &self.declaration)
+        .field("emitted", &self.emitted)
+        .field("parsed", &self.parsed)
+        .field("diagnostics", &self.diagnostics)
+        .finish()
+    }
+  }
+
+  /// Decode only native compile-error arguments without rendering or matching generated source.
+  #[allow(
+    clippy::single_call_fn,
+    reason = "compiler-diagnostic literal decoding is separate from retaining the entire expansion and its parser failures"
+  )]
+  fn diagnostic_literals(file: &File) -> Vec<syn::Result<LitStr>> {
+    file
+      .items
+      .iter()
+      .filter_map(|item| {
+        let Item::Macro(ref invocation) = *item else {
+          return None;
+        };
+        invocation
+          .mac
+          .path
+          .segments
+          .last()
+          .filter(|segment| segment.ident == "compile_error")
+          .map(|_| syn::parse2::<LitStr>(invocation.mac.tokens.clone()))
+      })
+      .collect()
+  }
+
+  /// Preserve every original predicate in both standard implementations, including fallback.
+  #[allow(
+    clippy::single_call_fn,
+    reason = "user-authored where predicates are a distinct contract shared by valid and rejected generic declarations"
+  )]
+  fn original_bounds_remain(declaration: &DeriveInput, implementations: &[&ItemImpl]) -> bool {
+    let Some(original) = declaration.generics.where_clause.as_ref() else {
+      return true;
+    };
+    implementations.iter().all(|implementation| {
+      let Some(generated) = implementation.generics.where_clause.as_ref() else {
+        return false;
+      };
+      original
+        .predicates
+        .iter()
+        .all(|predicate| generated.predicates.iter().any(|actual| actual == predicate))
+    })
+  }
+
+  /// Inspect primary diagnostics and original bounds while retaining every complete subject.
+  #[allow(
+    clippy::single_call_fn,
+    reason = "declaration acceptance and diagnostic-preserving fallback share one native expansion assertion boundary"
+  )]
+  fn expansion_follows_contract(observed: &ExpansionObservation) -> bool {
+    let (Ok(declaration), Ok(file)) = (observed.declaration.as_ref(), observed.parsed.as_ref()) else {
+      return false;
+    };
+    let diagnostic_matches = match (observed.expected, observed.diagnostics.as_slice()) {
+      (None, &[]) => true,
+      (Some(expected), &[Ok(ref message)]) => message.value() == expected,
+      (None | Some(_), _) => false,
+    };
+    let implementations = file
+      .items
+      .iter()
+      .filter_map(|item| {
+        if let Item::Impl(ref implementation) = *item {
+          Some(implementation)
+        } else {
+          None
+        }
+      })
+      .collect::<Vec<_>>();
+    diagnostic_matches && implementations.len() == 2 && original_bounds_remain(declaration, &implementations)
+  }
+
+  /// Run the real derive boundary and retain all native inputs, expansions, and parser results.
+  ///
+  /// # Errors
+  /// Returns the complete batch when acceptance, diagnostics, generated syntax, or bounds differ.
+  fn ensure_expansions(
+    cases: &[(TokenStream, Option<&'static str>)],
+  ) -> Result<Vec<ExpansionObservation>, PredicateFailure<Vec<ExpansionObservation>>> {
+    let observations = cases
+      .iter()
+      .map(|&(ref fixture, expected)| {
+        let declaration = syn::parse2::<DeriveInput>(fixture.clone());
+        let emitted = declaration
+          .as_ref()
+          .map_err(Clone::clone)
+          .map(crate::ErrorExpansion::expand_error);
+        let parsed = emitted
+          .as_ref()
+          .map_err(Clone::clone)
+          .and_then(|tokens| syn::parse2::<File>(tokens.clone()));
+        let diagnostics = parsed.as_ref().map(diagnostic_literals).unwrap_or_default();
+        ExpansionObservation {
+          fixture: fixture.clone(),
+          expected,
+          declaration,
+          emitted,
+          parsed,
+          diagnostics,
+        }
+      })
+      .collect::<Vec<_>>();
+    ensure_that(
+      observations,
+      "derivation preserves native diagnostics, valid implementations, and original bounds",
+      |batch| batch.iter().all(expansion_follows_contract),
+    )
+  }
+
+  /// Invalid container attributes preserve diagnostics and original generic predicates.
+  #[test]
+  fn rejected_containers_preserve_diagnostics_and_bounds() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    ensure_expansions(&[
+      (quote!(union Example { field: u8 }), Some("union as errors are not supported")),
+      (
+        quote!(
+          #[error(transparent)]
+          struct Example;
+        ),
+        Some("#[error(transparent)] requires exactly one field"),
+      ),
+      (
+        quote!(
+          #[error(transparent)]
+          struct Example<T>
+          where
+            T: ::core::fmt::Debug,
+          {
+            first:  T,
+            second: T,
+          }
+        ),
+        Some("#[error(transparent)] requires exactly one field"),
+      ),
+      (
+        quote!(
+          #[error(transparent)]
+          struct Example(#[source] Cause);
+        ),
+        Some("transparent error struct can't contain #[source]"),
+      ),
+      (
+        quote!(
+          #[error(fmt = formatter)]
+          struct Example;
+        ),
+        Some("#[error(fmt = ...)] is only supported in enums; for a struct, handwrite your own Display impl"),
+      ),
+      (
+        quote!(
+          #[from]
+          struct Example;
+        ),
+        Some("not expected here; the #[from] attribute belongs on a specific field"),
+      ),
+      (
+        quote!(
+          #[source]
+          struct Example;
+        ),
+        Some("not expected here; the #[source] attribute belongs on a specific field"),
+      ),
+      (
+        quote!(
+          #[backtrace]
+          struct Example;
+        ),
+        Some("not expected here; the #[backtrace] attribute belongs on a specific field"),
+      ),
+    ])
+    .map(drop)
+  }
+
+  /// Conflicting display forms and incomplete variants retain their specific diagnostics.
+  #[test]
+  fn rejected_display_contracts_preserve_diagnostics() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    ensure_expansions(&[
+      (
+        quote!(
+          #[error(transparent)]
+          #[error("message")]
+          struct Example(Cause);
+        ),
+        Some("cannot have both #[error(transparent)] and a display attribute"),
+      ),
+      (
+        quote!(
+          #[error(transparent)]
+          #[error(fmt = formatter)]
+          enum Example {
+            Failure(Cause),
+          }
+        ),
+        Some("cannot have both #[error(transparent)] and #[error(fmt = ...)]"),
+      ),
+      (
+        quote!(
+          #[error("message")]
+          #[error(fmt = formatter)]
+          enum Example {
+            Failure,
+          }
+        ),
+        Some("cannot have both #[error(fmt = ...)] and a format arguments attribute"),
+      ),
+      (
+        quote!(
+          enum Example {
+            #[error("message")]
+            First,
+            Second,
+          }
+        ),
+        Some("missing #[error(\"...\")] display attribute"),
+      ),
+      (
+        quote!(
+          enum Example {
+            #[error(transparent)]
+            Failure,
+          }
+        ),
+        Some("#[error(transparent)] requires exactly one field"),
+      ),
+      (
+        quote!(
+          enum Example {
+            #[error(transparent)]
+            Failure(#[source] Cause),
+          }
+        ),
+        Some("transparent variant can't contain #[source]"),
+      ),
+      (
+        quote!(
+          #[error("{self}")]
+          struct Example;
+        ),
+        Some("displaying self recursively is not supported; use a field or a Debug format"),
+      ),
+    ])
+    .map(drop)
+  }
+
+  /// Display attributes remain scoped to declarations and variants rather than fields.
+  #[test]
+  fn misplaced_field_formatting_preserves_diagnostics() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    ensure_expansions(&[
+      (
+        quote!(
+          struct Example {
+            #[error("message")]
+            field: u8,
+          }
+        ),
+        Some("not expected here; the #[error(...)] attribute belongs on top of a struct or an enum variant"),
+      ),
+      (
+        quote!(
+          struct Example {
+            #[error(fmt = formatter)]
+            field: u8,
+          }
+        ),
+        Some("not expected here; the #[error(...)] attribute belongs on top of a struct or an enum variant"),
+      ),
+    ])
+    .map(drop)
+  }
+
+  /// Positional arguments cannot compete with numbered fields in tuple declarations.
+  #[test]
+  fn ambiguous_tuple_arguments_preserve_diagnostics() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    ensure_expansions(&[
+      (
+        quote!(
+          #[error("{0}", 42)]
+          struct Example(Cause);
+        ),
+        Some("ambiguous reference to positional arguments by number in a tuple struct; change this to a named argument"),
+      ),
+      (
+        quote!(
+          enum Example {
+            #[error("{0}", 42)]
+            Failure(Cause),
+          }
+        ),
+        Some("ambiguous reference to positional arguments by number in a tuple variant; change this to a named argument"),
+      ),
+    ])
+    .map(drop)
+  }
+
+  /// Invalid source, conversion, backtrace, and lifetime relationships remain rejected.
+  #[test]
+  fn rejected_field_relationships_preserve_diagnostics() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    ensure_expansions(&[
+      (
+        quote!(
+          struct Example {
+            #[from]
+            first:  Cause,
+            #[from]
+            second: OtherCause,
+          }
+        ),
+        Some("duplicate #[from] attribute"),
+      ),
+      (
+        quote!(
+          struct Example {
+            #[source]
+            first:  Cause,
+            #[source]
+            second: OtherCause,
+          }
+        ),
+        Some("duplicate #[source] attribute"),
+      ),
+      (
+        quote!(
+          struct Example {
+            #[backtrace]
+            first:  Trace,
+            #[backtrace]
+            second: OtherTrace,
+          }
+        ),
+        Some("duplicate #[backtrace] attribute"),
+      ),
+      (
+        quote!(
+          struct Example {
+            #[error(transparent)]
+            field: Cause,
+          }
+        ),
+        Some("#[error(transparent)] needs to go outside the enum or struct, not on an individual field"),
+      ),
+      (
+        quote!(
+          struct Example {
+            #[from]
+            first:  Cause,
+            #[source]
+            second: OtherCause,
+          }
+        ),
+        Some("#[from] is only supported on the source field, not any other field"),
+      ),
+      (
+        quote!(
+          struct Example {
+            #[from]
+            source:  Cause,
+            context: u8,
+          }
+        ),
+        Some("deriving From requires no fields other than source and backtrace"),
+      ),
+      (
+        quote!(
+          struct Example<'a> {
+            #[source]
+            source: &'a Cause,
+          }
+        ),
+        Some(
+          "non-static lifetimes are not allowed in the source of an error, because std::error::Error requires the source is dyn Error + \
+           'static",
+        ),
+      ),
+      (
+        quote!(
+          struct Example<'a> {
+            #[source]
+            source: Cause<'a>,
+          }
+        ),
+        Some(
+          "non-static lifetimes are not allowed in the source of an error, because std::error::Error requires the source is dyn Error + \
+           'static",
+        ),
+      ),
+    ])
+    .map(drop)
+  }
+
+  /// Duplicate attributes remain rejected at their native parser and validation owners.
+  #[test]
+  fn duplicate_attributes_preserve_diagnostics() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    ensure_expansions(&[
+      (
+        quote!(
+          struct Example {
+            #[source]
+            #[source]
+            field: Cause,
+          }
+        ),
+        Some("duplicate #[source] attribute"),
+      ),
+      (
+        quote!(
+          struct Example {
+            #[from]
+            #[from]
+            field: Cause,
+          }
+        ),
+        Some("duplicate #[from] attribute"),
+      ),
+      (
+        quote!(
+          struct Example {
+            #[backtrace]
+            #[backtrace]
+            field: Trace,
+          }
+        ),
+        Some("duplicate #[backtrace] attribute"),
+      ),
+      (
+        quote!(
+          #[error(transparent)]
+          #[error(transparent)]
+          struct Example(Cause);
+        ),
+        Some("duplicate #[error(transparent)] attribute"),
+      ),
+      (
+        quote!(
+          #[error(fmt = formatter)]
+          #[error(fmt = other)]
+          enum Example {
+            Failure,
+          }
+        ),
+        Some("duplicate #[error(fmt = ...)] attribute"),
+      ),
+      (
+        quote!(
+          #[error("first")]
+          #[error("second")]
+          struct Example;
+        ),
+        Some("only one #[error(...)] attribute is allowed"),
+      ),
+    ])
+    .map(drop)
+  }
+
+  /// Supported display and borrowed-generic declarations retain valid standard implementations.
+  #[test]
+  fn supported_declarations_preserve_native_formatting_and_bounds() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    let trailing_comma = <syn::Token![,]>::default();
+    let message_with_comma = quote!("literal" #trailing_comma);
+    ensure_expansions(&[
+      (
+        quote!(
+          #[error(#message_with_comma)]
+          struct Example;
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("literal")]
+          struct Example;
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("{field:?}")]
+          struct Example<T>
+          where
+            T: ::core::fmt::Debug,
+          {
+            field: T,
+          }
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("{field:o} {field:x} {field:X} {field:b} {field:e} {field:E}")]
+          struct Example<T> {
+            field: T,
+          }
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("{field:p} {field:p}")]
+          struct Example<T> {
+            field: T,
+          }
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("{field} {field}")]
+          struct Example {
+            field: Cause,
+          }
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error(fmt = formatter)]
+          enum Example {
+            Failure,
+          }
+        ),
+        None,
+      ),
+    ])
+    .map(drop)
+  }
+
+  /// Static source borrows and attributes belonging to other derives keep their valid contracts.
+  #[test]
+  fn static_borrows_and_foreign_attributes_remain_supported() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    ensure_expansions(&[
+      (
+        quote!(
+          #[error(transparent)]
+          struct Example(&'static Cause);
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("message")]
+          struct Example {
+            #[from(other)]
+            field: Cause,
+          }
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("message")]
+          struct Example {
+            #[from = "other"]
+            field: Cause,
+          }
+        ),
+        None,
+      ),
+    ])
+    .map(drop)
+  }
+
+  /// Explicit named expressions and chained tuple shorthand retain valid native argument syntax.
+  #[test]
+  fn explicit_arguments_and_tuple_members_remain_supported() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    ensure_expansions(&[
+      (
+        quote!(
+          #[error("{external}", external = .field.len())]
+          struct Example {
+            field: String,
+          }
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("{value}", value = .0.0)]
+          struct Example((u8, u8));
+        ),
+        None,
+      ),
+    ])
+    .map(drop)
+  }
+}

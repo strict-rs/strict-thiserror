@@ -563,9 +563,11 @@ fn backtrace_provide_body(field: &Field<'_>, request: &TokenStream) -> TokenStre
 fn from_initializer(field: &Field<'_>, backtrace: Option<&Field<'_>>, source: &Ident) -> TokenStream {
   let member = &field.member;
   let source_initializer = if type_is_option(field.ty) {
-    quote!(::core::option::Option::Some(#source))
-  } else {
+    quote!(#member: ::core::option::Option::Some(#source))
+  } else if matches!(&field.member, MemberUnraw::Named(name) if name.to_local() == *source) {
     quote!(#source)
+  } else {
+    quote!(#member: #source)
   };
   let backtrace_initializer = backtrace.map(|backtrace_field| {
     let trace_member = &backtrace_field.member;
@@ -575,7 +577,7 @@ fn from_initializer(field: &Field<'_>, backtrace: Option<&Field<'_>>, source: &I
       quote!(#trace_member: ::core::convert::From::from(::thiserror::#Private::Backtrace::capture()),)
     }
   });
-  quote!({ #member: #source_initializer, #backtrace_initializer })
+  quote!({ #source_initializer, #backtrace_initializer })
 }
 
 /// Whether a complete parsed type uses a single type argument on a final Option segment.
@@ -609,4 +611,153 @@ fn type_parameter_of_option(ty: &Type) -> Option<&Type> {
     return None;
   };
   Some(contained)
+}
+
+/// Conversion syntax preserves shorthand eligibility and explicit wrapping and capture.
+#[cfg(test)]
+mod tests {
+  use proc_macro2::TokenStream;
+  use quote::quote;
+  use strict_test_support::PredicateFailure;
+  use strict_test_support::ensure_that;
+  use syn::DeriveInput;
+  use syn::ExprStruct;
+  use syn::File;
+  use syn::visit::Visit;
+  use syn::visit::visit_expr_struct;
+
+  use super::try_expand;
+  use crate::Private;
+
+  /// Original fixture and complete native declaration, expansion, and expected conversion syntax.
+  type ConversionSyntax = (String, syn::Result<DeriveInput>, syn::Result<File>, syn::Result<ExprStruct>);
+
+  /// Borrow complete native constructors from the generated implementations.
+  struct Constructors<'syntax> {
+    /// Original expressions remain borrowed from the retained expansion.
+    expressions: Vec<&'syntax ExprStruct>,
+  }
+
+  impl<'syntax> Visit<'syntax> for Constructors<'syntax> {
+    fn visit_expr_struct(&mut self, expression: &'syntax ExprStruct) {
+      self.expressions.push(expression);
+      visit_expr_struct(self, expression);
+    }
+  }
+
+  /// Compare native constructor semantics while preserving original syntax and parser failures.
+  #[allow(
+    clippy::single_call_fn,
+    reason = "native constructor comparison is the assertion boundary shared by all shorthand and explicit initializer cases"
+  )]
+  fn conversions_follow_contract(batch: &[ConversionSyntax]) -> bool {
+    batch.iter().all(|observed| {
+      let (Ok(expanded), Ok(expected)) = (observed.2.as_ref(), observed.3.as_ref()) else {
+        return false;
+      };
+      let mut constructors = Constructors {
+        expressions: Vec::new()
+      };
+      constructors.visit_file(expanded);
+      let &[actual] = constructors.expressions.as_slice() else {
+        return false;
+      };
+      (&actual.attrs, &actual.qself, &actual.path, &actual.dot2_token, &actual.rest)
+        == (
+          &expected.attrs, &expected.qself, &expected.path, &expected.dot2_token, &expected.rest,
+        )
+        && actual.fields.iter().eq(expected.fields.iter())
+    })
+  }
+
+  /// Check complete generated conversion constructors through native syntax equality.
+  ///
+  /// # Errors
+  /// Retains every original fixture and all native parsing outcomes when a conversion differs.
+  fn ensure_conversions(cases: &[(&str, TokenStream)]) -> Result<Vec<ConversionSyntax>, PredicateFailure<Vec<ConversionSyntax>>> {
+    let observed = cases
+      .iter()
+      .map(|&(fixture, ref constructor)| {
+        let declaration = syn::parse_str::<DeriveInput>(fixture);
+        let expansion = declaration
+          .as_ref()
+          .map_err(Clone::clone)
+          .and_then(try_expand)
+          .and_then(syn::parse2::<File>);
+        let expected = syn::parse2::<ExprStruct>(constructor.clone());
+        (fixture.to_owned(), declaration, expansion, expected)
+      })
+      .collect::<Vec<_>>();
+    ensure_that(
+      observed,
+      "generated conversions preserve their complete native constructor syntax",
+      |batch| conversions_follow_contract(batch),
+    )
+  }
+
+  /// Matching named fields use shorthand in structs, enum variants, and raw spellings.
+  #[test]
+  fn matching_conversion_fields_use_shorthand() -> Result<(), PredicateFailure<Vec<ConversionSyntax>>> {
+    ensure_conversions(&[
+      (
+        "struct Example { #[from] source: Cause }",
+        quote!(Example {
+          source
+        }),
+      ),
+      (
+        "struct Example { #[from] r#source: Cause }",
+        quote!(Example {
+          source
+        }),
+      ),
+      (
+        "enum Example { Failure { #[from] source: Cause } }",
+        quote!(Example::Failure {
+          source
+        }),
+      ),
+    ])
+    .map(drop)
+  }
+
+  /// Renamed, numbered, optional, and captured fields retain their distinct initialization rules.
+  #[test]
+  fn distinct_conversion_initializers_remain_explicit() -> Result<(), PredicateFailure<Vec<ConversionSyntax>>> {
+    ensure_conversions(&[
+      (
+        "struct Example { #[from] cause: Cause }",
+        quote!(Example {
+          cause: source
+        }),
+      ),
+      (
+        "struct Example { #[from] r#type: Cause }",
+        quote!(Example {
+          r#type: source
+        }),
+      ),
+      (
+        "struct Example(#[from] Cause);",
+        quote!(Example {
+          0: source
+        }),
+      ),
+      (
+        "struct Example { #[from] source: Option<Cause> }",
+        quote!(Example {
+          source: ::core::option::Option::Some(source),
+        }),
+      ),
+      (
+        "struct Example { #[from] source: Cause, backtrace: ::std::backtrace::Backtrace }",
+        quote!(Example { source, backtrace: ::core::convert::From::from(::thiserror::#Private::Backtrace::capture()) }),
+      ),
+      (
+        "struct Example { #[from] source: Cause, #[backtrace] trace: Option<::std::backtrace::Backtrace> }",
+        quote!(Example { source, trace: ::core::option::Option::Some(::thiserror::#Private::Backtrace::capture()) }),
+      ),
+    ])
+    .map(drop)
+  }
 }

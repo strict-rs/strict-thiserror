@@ -20,6 +20,15 @@ mod tests {
     source: IoError,
   }
 
+  /// A differently named source retains an explicit conversion initializer.
+  #[derive(Debug, Error)]
+  #[error("...")]
+  struct ErrorStructRenamed {
+    /// Concrete conversion source whose field differs from the generated parameter.
+    #[from]
+    cause: IoError,
+  }
+
   /// Conversion wraps a named optional source in Some.
   #[derive(Debug, Error)]
   #[error("...")]
@@ -48,6 +57,18 @@ mod tests {
       /// Concrete conversion source.
       #[from]
       source: IoError,
+    },
+  }
+
+  /// Raw keyword fields preserve their native member identity during conversion.
+  #[derive(Debug, Error)]
+  #[error("...")]
+  enum ErrorEnumRaw {
+    /// The converted source belongs to the original raw named field.
+    Failure {
+      /// Concrete conversion source whose field requires raw spelling.
+      #[from]
+      r#type: IoError,
     },
   }
 
@@ -102,10 +123,12 @@ mod tests {
 
   conversion_cases! {
     test_from => ErrorStruct,
+    renamed_named_conversion_preserves_source => ErrorStructRenamed,
     optional_named_conversion_preserves_source => ErrorStructOptional,
     tuple_conversion_preserves_source => ErrorTuple,
     optional_tuple_conversion_preserves_source => ErrorTupleOptional,
     enum_conversion_preserves_source => ErrorEnum,
+    raw_named_enum_conversion_preserves_source => ErrorEnumRaw,
     optional_enum_conversion_preserves_source => ErrorEnumOptional,
   }
 
