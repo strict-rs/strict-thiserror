@@ -17,3 +17,4 @@ Cargo.lock
 Thumbs.db
 .envrc
 .direnv/
+!/Cargo.lock

@@ -1,0 +1,11 @@
+[[ignore]]
+fingerprint = "f914cfddab7a39bd"
+reason = "Independent derive inputs: a source-free #[backtrace] Arc<Backtrace> field and a #[source] Option<anyhow::Error> field"
+members = [
+    "normalized token window (tests/test_backtrace.rs:58-65)",
+    "normalized token window (tests/test_option.rs:17-24)",
+]
+member_fingerprints = [
+    "d59c38d376ac74f2",
+    "ff440f1777388b6b",
+]

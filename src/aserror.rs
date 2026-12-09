@@ -68,45 +68,43 @@ mod tests {
   /// Complete native parser outcome used to obtain a concrete error.
   type ParsedNumber = Result<u64, ParseIntError>;
 
+  /// Convert a native parser error and compare the result with the original allocation.
+  ///
+  /// # Errors
+  /// Returns the complete parser outcome when conversion replaces the error or invents a source.
+  fn ensure_identity(
+    context: &'static str,
+    convert: impl FnOnce(&ParseIntError) -> &(dyn Error + 'static),
+  ) -> Result<ParsedNumber, PredicateFailure<ParsedNumber>> {
+    ensure_that("invalid".parse(), context, |observed| {
+      let Err(ref source) = *observed else { return false };
+      let converted = convert(source);
+      (
+        converted
+          .downcast_ref::<ParseIntError>()
+          .is_some_and(|original| ptr::eq(original, source)),
+        converted.source().is_none(),
+      ) == (true, true)
+    })
+  }
+
   /// Plain dynamic sources retain the same concrete error and do not invent a source.
   #[test]
   fn plain_dynamic_errors_preserve_identity() -> Result<(), PredicateFailure<ParsedNumber>> {
-    ensure_that(
-      "invalid".parse(),
-      "plain dynamic conversion retains the original parser error",
-      |observed| {
-        let Err(ref source) = *observed else { return false };
-        let dynamic: &dyn Error = source;
-        let converted = dynamic.as_dyn_error();
-        (
-          converted
-            .downcast_ref::<ParseIntError>()
-            .is_some_and(|original| ptr::eq(original, source)),
-          converted.source().is_none(),
-        ) == (true, true)
-      },
-    )
+    ensure_identity("plain dynamic conversion retains the original parser error", |source| {
+      let dynamic: &dyn Error = source;
+      dynamic.as_dyn_error()
+    })
     .map(drop)
   }
 
   /// Additional auto traits do not replace the underlying error or fabricate a source.
   #[test]
   fn unwind_safe_dynamic_errors_preserve_identity() -> Result<(), PredicateFailure<ParsedNumber>> {
-    ensure_that(
-      "invalid".parse(),
-      "auto-trait conversion retains the original parser error",
-      |observed| {
-        let Err(ref source) = *observed else { return false };
-        let dynamic: &(dyn Error + Send + Sync + UnwindSafe) = source;
-        let converted = dynamic.as_dyn_error();
-        (
-          converted
-            .downcast_ref::<ParseIntError>()
-            .is_some_and(|original| ptr::eq(original, source)),
-          converted.source().is_none(),
-        ) == (true, true)
-      },
-    )
+    ensure_identity("auto-trait conversion retains the original parser error", |source| {
+      let dynamic: &(dyn Error + Send + Sync + UnwindSafe) = source;
+      dynamic.as_dyn_error()
+    })
     .map(drop)
   }
 }

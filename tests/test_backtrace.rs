@@ -150,7 +150,8 @@ mod tests {
     .map(drop)
   }
 
-  /// Optional native traces preserve both request presence and absence.
+  /// Source-free optional traces preserve request presence and absence without fabricating a
+  /// source.
   #[test]
   fn optional_backtrace_preserves_both_polarities() -> Result<(), PredicateFailure<Vec<OptionalBacktrace>>> {
     let owners = vec![
@@ -167,8 +168,8 @@ mod tests {
       |observed| {
         observed
           .iter()
-          .map(|subject| request_ref::<Backtrace>(subject).is_some())
-          .eq([true, false])
+          .map(|subject| (subject.source().is_some(), request_ref::<Backtrace>(subject).is_some()))
+          .eq([(false, true), (false, false)])
       },
     )
     .map(drop)

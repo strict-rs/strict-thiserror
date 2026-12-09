@@ -721,6 +721,32 @@ mod tests {
     .map(drop)
   }
 
+  /// Only a type-level Option with one type argument is unwrapped by a conversion.
+  #[test]
+  fn option_lookalikes_convert_without_wrapping() -> Result<(), PredicateFailure<Vec<ConversionSyntax>>> {
+    ensure_conversions(&[
+      (
+        "struct Example { #[from] source: Option }",
+        quote!(Example {
+          source
+        }),
+      ),
+      (
+        "struct Example { #[from] source: Option<Cause, Context> }",
+        quote!(Example {
+          source
+        }),
+      ),
+      (
+        "struct Example { #[from] source: Option<'static> }",
+        quote!(Example {
+          source
+        }),
+      ),
+    ])
+    .map(drop)
+  }
+
   /// Renamed, numbered, optional, and captured fields retain their distinct initialization rules.
   #[test]
   fn distinct_conversion_initializers_remain_explicit() -> Result<(), PredicateFailure<Vec<ConversionSyntax>>> {

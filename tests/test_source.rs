@@ -1,5 +1,8 @@
 //! Native source selection preserves the concrete error and its original kind.
 
+/// Shared native source assertion vocabulary.
+pub mod sources;
+
 /// Source selection is observable through the standard error contract.
 #[cfg(test)]
 mod tests {
@@ -10,6 +13,9 @@ mod tests {
   use strict_test_support::PredicateFailure;
   use strict_test_support::ensure_that;
   use thiserror::Error;
+
+  use super::sources::ensure_io_source;
+  use super::sources::has_io_source;
 
   /// A conventional field name selects the concrete source.
   #[derive(Debug, Error)]
@@ -60,14 +66,7 @@ mod tests {
     let error = ImplicitSource {
       source: IoError::from(ErrorKind::NotFound),
     };
-    ensure_that(error, "implicit source retains native I/O identity and kind", |subject| {
-      subject.to_string() == "implicit source"
-        && subject
-          .source()
-          .and_then(|cause| cause.downcast_ref::<IoError>())
-          .is_some_and(|cause| cause.kind() == ErrorKind::NotFound)
-    })
-    .map(drop)
+    ensure_io_source(error, "implicit source", ErrorKind::NotFound).map(drop)
   }
 
   /// Explicit source selection leaves unrelated same-name data intact.
@@ -81,12 +80,7 @@ mod tests {
       error,
       "explicit source preserves both native I/O and the unrelated source field",
       |subject| {
-        subject.source == "display data"
-          && subject.to_string() == "explicit source"
-          && subject
-            .source()
-            .and_then(|cause| cause.downcast_ref::<IoError>())
-            .is_some_and(|cause| cause.kind() == ErrorKind::PermissionDenied)
+        subject.source == "display data" && subject.to_string() == "explicit source" && has_io_source(subject, ErrorKind::PermissionDenied)
       },
     )
     .map(drop)
@@ -98,27 +92,17 @@ mod tests {
     let error = BoxedSource {
       source: Box::new(IoError::from(ErrorKind::Interrupted)),
     };
-    ensure_that(error, "boxed source retains the native I/O error", |subject| {
-      subject.to_string() == "boxed source"
-        && subject
-          .source()
-          .and_then(|cause| cause.downcast_ref::<IoError>())
-          .is_some_and(|cause| cause.kind() == ErrorKind::Interrupted)
-    })
-    .map(drop)
+    ensure_io_source(error, "boxed source", ErrorKind::Interrupted).map(drop)
   }
 
   /// The surrounding macro does not change source or conversion hygiene.
   #[test]
   fn test_macro_source() -> Result<(), PredicateFailure<MacroSource>> {
-    let error = MacroSource::from(IoError::from(ErrorKind::NotFound));
-    ensure_that(error, "macro-generated conversion retains its native source", |subject| {
-      subject.to_string() == "Something"
-        && subject
-          .source()
-          .and_then(|cause| cause.downcast_ref::<IoError>())
-          .is_some_and(|cause| cause.kind() == ErrorKind::NotFound)
-    })
+    ensure_io_source(
+      MacroSource::from(IoError::from(ErrorKind::NotFound)),
+      "Something",
+      ErrorKind::NotFound,
+    )
     .map(drop)
   }
 
