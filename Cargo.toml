@@ -111,14 +111,14 @@ rustdoc-args = [
 # ═════════════════════════════════════════════════════════════════════════════
 
 [workspace]
-members = ["impl", "tests/no-std", "stask"]
+members = ["./","impl", "tests/no-std", "stask"]
 resolver = "3"
 
 # ─── Default metadata inherited by every member crate ───────────────────────
 [workspace.package]
 version      = "2.1.0"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 license      = "MIT OR Apache-2.0"
 license-file = "LICENSE-MIT or LICENSE-APACHE"
 publish      = false
@@ -133,24 +133,23 @@ categories   = ["rust-patterns", "no-std"]
 thiserror-impl = { version = "2.1.0", path = "impl" }
 thiserror = { version = "2.1.0",  default-features = false, path = "." }
 # Test-only interoperability dependency; no production package inherits it.
-anyhow = { version = "1.0.104", default-features = false }
+anyhow = { version = "1.0.105", default-features = false }
 ref-cast = "1.0.27"
 rustversion = "1.0.23"
 quote = "1.0.47"
 
-# Installed workflow contracts and the repository-owned extension runner.
-template-core = { version = "0.3.0", git = "https://github.com/earthlings-dev/template-rs.git", branch = "main" }
-template-stask = { version = "0.3.0", git = "https://github.com/earthlings-dev/template-rs.git", branch = "main" }
+# Repository-owned extension runner.
+template-stask = { version = "0.5.1", git = "https://github.com/earthlings-dev/template-rs.git", branch = "main" }
 
 # Tests use the core assertion vocabulary, without optional standard or snapshot helpers.
-strict-test-support = { version = "0.1.0", default-features = false, git = "https://github.com/earthlings-dev/strict-test-support-rs.git", branch = "main" }
+strict-test-support = { version = "0.1.1", default-features = false, git = "https://github.com/earthlings-dev/strict-test-support-rs.git", branch = "main" }
 
 # The derive implementation selects the syntax capabilities it consumes.
 syn = { version = "3", default-features = false, features = ["extra-traits", "full", "visit"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 
 # Compile-diagnostic tests exercise the strict runner's typed result API.
-trybuild = { version = "1", git = "https://github.com/strict-rs/strict-trybuild.git", branch = "strict" }
+trybuild = { version = "1.0.126", git = "https://github.com/strict-rs/strict-trybuild.git", branch = "strict" }
 
 # ─── Release profile: small, fast, abort-on-panic ──────────────────────────
 [profile.release]
@@ -183,7 +182,8 @@ debug            = true
 [patch.crates-io]
 thiserror = { version = "2.1.0", path = "." }
 thiserror-impl = { version = "2.1.0", path = "impl" }
-trybuild = {  version = "1.0.117", git = "https://github.com/strict-rs/strict-trybuild.git", branch = "strict" }
+trybuild = {  version = "1.0.126", git = "https://github.com/strict-rs/strict-trybuild.git", branch = "strict" }
+proc-macro2 = { version = "1.0.107", git = "https://github.com/strict-rs/strict-proc-macro.git", branch = "master" }
 
 [patch."https://github.com/strict-rs/strict-bpaf.git"]
 thiserror = { version = "2.1.0", path = "." }

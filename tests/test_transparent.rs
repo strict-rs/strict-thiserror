@@ -1,5 +1,8 @@
 //! Transparent wrappers preserve native messages, source chains, and borrowed data.
 
+/// Shared native source assertion vocabulary.
+pub mod sources;
+
 /// Both source presence and absence are observable through the original owner.
 #[cfg(test)]
 mod tests {
@@ -10,6 +13,9 @@ mod tests {
   use strict_test_support::PredicateFailure;
   use strict_test_support::ensure_that;
   use thiserror::Error;
+
+  use super::sources::ensure_io_source;
+  use super::sources::has_io_source;
 
   /// Native leaf and source-bearing variants share one transparent representation.
   #[derive(Debug, Error)]
@@ -73,12 +79,25 @@ mod tests {
   /// Complete owners of ordinary, source-free, and source-bearing generic instantiations.
   type GenericOwners = (GenericWrapper<Inner>, GenericWrapper<Inner>, GenericWrapper<WithSource>);
 
-  /// Preserve the exact source kind through any transparent owner.
-  fn has_io_source(subject: &impl StdError, expected: ErrorKind) -> bool {
-    subject
-      .source()
-      .and_then(|cause| cause.downcast_ref::<IoError>())
-      .is_some_and(|cause| cause.kind() == expected)
+  /// Source-free owner followed by the owner that forwards a native source.
+  type SourcePolarities<Owner> = (Owner, Owner);
+
+  /// Compare a source-free owner with one that forwards its native I/O source.
+  ///
+  /// # Errors
+  /// Returns both original owners when either display or either source polarity differs.
+  fn ensure_source_polarities<Owner: StdError>(
+    owners: SourcePolarities<Owner>,
+    context: &'static str,
+    messages: &(&str, &str),
+    expected: ErrorKind,
+  ) -> Result<SourcePolarities<Owner>, PredicateFailure<SourcePolarities<Owner>>> {
+    ensure_that(owners, context, |observed| {
+      observed.0.to_string() == messages.0
+        && observed.0.source().is_none()
+        && observed.1.to_string() == messages.1
+        && has_io_source(&observed.1, expected)
+    })
   }
 
   /// Transparent structs retain source absence and forward concrete present sources.
@@ -88,15 +107,11 @@ mod tests {
       StructWrapper(ErrorKindFixture::Leaf),
       StructWrapper(ErrorKindFixture::Source(IoError::from(ErrorKind::NotFound))),
     );
-    ensure_that(
+    ensure_source_polarities(
       owners,
       "transparent structs preserve both polarities of source delegation",
-      |observed| {
-        observed.0.to_string() == "E0"
-          && observed.0.source().is_none()
-          && observed.1.to_string() == "E1"
-          && has_io_source(&observed.1, ErrorKind::NotFound)
-      },
+      &("E0", "E1"),
+      ErrorKind::NotFound,
     )
     .map(drop)
   }
@@ -108,15 +123,11 @@ mod tests {
       EnumWrapper::This,
       EnumWrapper::Other(anyhow::Error::new(IoError::from(ErrorKind::PermissionDenied)).context("outer")),
     );
-    ensure_that(
+    ensure_source_polarities(
       owners,
       "transparent enums preserve ordinary messages and context-bearing sources",
-      |observed| {
-        observed.0.to_string() == "this failed"
-          && observed.0.source().is_none()
-          && observed.1.to_string() == "outer"
-          && has_io_source(&observed.1, ErrorKind::PermissionDenied)
-      },
+      &("this failed", "outer"),
+      ErrorKind::PermissionDenied,
     )
     .map(drop)
   }
@@ -128,15 +139,11 @@ mod tests {
       DefaultMessage::This(-1, -1),
       DefaultMessage::Other(anyhow::Error::new(IoError::from(ErrorKind::Interrupted)).context("outer")),
     );
-    ensure_that(
+    ensure_source_polarities(
       owners,
       "transparent delegation overrides the default while ordinary variants retain it",
-      |observed| {
-        observed.0.to_string() == "this failed: -1_-1"
-          && observed.0.source().is_none()
-          && observed.1.to_string() == "outer"
-          && has_io_source(&observed.1, ErrorKind::Interrupted)
-      },
+      &("this failed: -1_-1", "outer"),
+      ErrorKind::Interrupted,
     )
     .map(drop)
   }
@@ -168,10 +175,7 @@ mod tests {
   #[test]
   fn test_anyhow() -> Result<(), PredicateFailure<AnyhowWrapper>> {
     let owner = AnyhowWrapper::from(anyhow::Error::new(IoError::from(ErrorKind::PermissionDenied)).context("outer"));
-    ensure_that(owner, "anyhow interoperability retains native source identity", |observed| {
-      observed.to_string() == "outer" && has_io_source(observed, ErrorKind::PermissionDenied)
-    })
-    .map(drop)
+    ensure_io_source(owner, "outer", ErrorKind::PermissionDenied).map(drop)
   }
 
   /// Native test-only anyhow conversion owner.

@@ -1,4 +1,4 @@
-schema-version = "0.3.2"
+schema-version = "0.4.0"
 
 [template]
 id = "rust-template"
@@ -10,6 +10,19 @@ branch = "main"
 
 [ecosystems.cargo.layout]
 kind = "flat"
+
+[ecosystems.cargo.coverage.production.total]
+branches = 90.0
+
+[ecosystems.cargo.coverage.production.per-file]
+branches = 75.0 # impl/src/derive/unraw.rs, 3 of 4 branches
+
+# Successful assertions cover one outcome of their test-code branches.
+[ecosystems.cargo.coverage.non-production.total]
+branches = 50.0
+
+[ecosystems.cargo.coverage.non-production.per-file]
+branches = 50.0
 
 [update.opt-outs]
 files = []
@@ -23,13 +36,13 @@ keys = [
 ]
 elements = []
 
-[deviations.justfile]
-
-[[deviations.justfile.recipes]]
-file = "justfile"
-name = "x"
-reason = "strict-thiserror retains a repository-specific extension seam while standard workflows use the installed template binary"
+# strict-thiserror retains a repository-specific extension seam while standard workflows use the installed template binary
+[[interaction.rules]]
+selector = { surface = "recipe", file = "justfile", name = "x" }
+behavior = "preserve-native"
 
 [repository]
 stage = "strict"
 dependency-resolution = "registry"
+
+[interaction]

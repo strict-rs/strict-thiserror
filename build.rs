@@ -475,6 +475,60 @@ mod tests {
     (fixture, directives, completion, metadata)
   }
 
+  /// Observe generation in its own fixture after replacing or removing one ordinary Cargo input.
+  ///
+  /// # Errors
+  /// Returns the original fixture allocation failure.
+  fn generated_with(label: &str, key: &'static str, setting: Option<OsString>) -> Result<Generation, TestFailure> {
+    let fixture = TempDir::new(label)?;
+    let mut inputs = environment_for(&fixture);
+    drop(inputs.remove(key));
+    inputs.extend(setting.map(|changed| (key, changed)));
+    Ok(generated(fixture, &inputs))
+  }
+
+  /// Accepted generation writes its module, leaves no probe, and emits the expected directives.
+  ///
+  /// # Errors
+  /// Returns the complete generation observation when any accepted outcome differs.
+  fn ensure_accepted(
+    observed: Generation,
+    context: &'static str,
+    expected: impl FnOnce(&[u8]) -> bool,
+  ) -> Result<Generation, BuildTestFailure> {
+    ensure_that(observed, context, |subject| {
+      (
+        subject.2.is_ok(),
+        subject.3.as_ref().is_ok_and(fs::Metadata::is_file),
+        expected(&subject.1),
+        subject.0.child("probe").exists(),
+      ) == (true, true, true, false)
+    })
+    .map_err(Box::new)
+    .map_err(BuildTestFailure::Generation)
+  }
+
+  /// Rejected generation retains its native failure, emits only fixed directives, and writes no
+  /// module.
+  ///
+  /// # Errors
+  /// Returns the complete generation observation when any rejected outcome differs.
+  fn ensure_rejected(
+    observed: Generation,
+    context: &'static str,
+    retained: impl FnOnce(&TempDir, &BuildScriptError) -> bool,
+  ) -> Result<Generation, BuildTestFailure> {
+    ensure_that(observed, context, |subject| {
+      (
+        subject.2.as_ref().is_err_and(|failure| retained(&subject.0, failure)),
+        subject.1.as_slice(),
+        subject.3.is_err(),
+      ) == (true, BASE_DIRECTIVES, true)
+    })
+    .map_err(Box::new)
+    .map_err(BuildTestFailure::Generation)
+  }
+
   /// Probe-policy choices preserve call order and do not consume unused probes.
   #[test]
   fn member_access_policy_preserves_bootstrap_sensitivity() -> Result<(), PredicateFailure<Vec<Policy>>> {
@@ -549,110 +603,58 @@ mod tests {
   /// Rust bootstrap skips unstable probing but still generates the required runtime module.
   #[test]
   fn generation_preserves_the_bootstrap_stage_boundary() -> Result<(), BuildTestFailure> {
-    let fixture = TempDir::new("thiserror-build-stage")?;
-    let mut inputs = environment_for(&fixture);
-    inputs.extend([("RUSTC_STAGE", OsString::from("1"))]);
-    let observed = generated(fixture, &inputs);
-    ensure_that(
+    let observed = generated_with("thiserror-build-stage", "RUSTC_STAGE", Some(OsString::from("1")))?;
+    ensure_accepted(
       observed,
       "bootstrap generation creates the runtime module and watches future bootstrap changes",
-      |subject| {
-        (
-          subject.2.is_ok(),
-          subject.3.as_ref().is_ok_and(fs::Metadata::is_file),
-          subject.1.as_slice(),
-          subject.0.child("probe").exists(),
-        ) == (
-          true,
-          true,
-          [BASE_DIRECTIVES, b"cargo:rerun-if-env-changed=RUSTC_BOOTSTRAP\n"]
-            .concat()
-            .as_slice(),
-          false,
-        )
-      },
+      |directives| directives == [BASE_DIRECTIVES, b"cargo:rerun-if-env-changed=RUSTC_BOOTSTRAP\n"].concat(),
     )
     .map(drop)
-    .map_err(Box::new)
-    .map_err(BuildTestFailure::Generation)
   }
 
   /// A native supported compiler generates both the module and its capability directive.
   #[test]
   fn generation_enables_a_supported_compiler() -> Result<(), BuildTestFailure> {
-    let fixture = TempDir::new("thiserror-build-supported")?;
-    let mut inputs = environment_for(&fixture);
-    inputs.extend([("RUSTC_BOOTSTRAP", OsString::from("1"))]);
-    let observed = generated(fixture, &inputs);
-    ensure_that(
+    let observed = generated_with("thiserror-build-supported", "RUSTC_BOOTSTRAP", Some(OsString::from("1")))?;
+    ensure_accepted(
       observed,
       "a supported compiler produces its capability directive and cleans the probe",
-      |subject| {
-        (
-          subject.2.is_ok(),
-          subject.3.as_ref().is_ok_and(fs::Metadata::is_file),
-          subject.1.starts_with(BASE_DIRECTIVES),
-          subject
-            .1
+      |directives| {
+        directives.starts_with(BASE_DIRECTIVES)
+          && directives
             .split(|byte| *byte == b'\n')
-            .any(|line| line == b"cargo:rustc-cfg=error_generic_member_access"),
-          subject.0.child("probe").exists(),
-        ) == (true, true, true, true, false)
+            .any(|line| line == b"cargo:rustc-cfg=error_generic_member_access")
       },
     )
     .map(drop)
-    .map_err(Box::new)
-    .map_err(BuildTestFailure::Generation)
   }
 
   /// Invalid Cargo inputs fail at their original typed boundary, after the fixed directives.
   #[test]
   fn generation_retains_missing_cargo_inputs() -> Result<(), BuildTestFailure> {
-    let fixture = TempDir::new("thiserror-build-missing")?;
-    let mut inputs = environment_for(&fixture);
-    drop(inputs.remove("CARGO_PKG_VERSION_PATCH"));
-    let observed = generated(fixture, &inputs);
-    ensure_that(
+    let observed = generated_with("thiserror-build-missing", "CARGO_PKG_VERSION_PATCH", None)?;
+    ensure_rejected(
       observed,
       "a missing package version retains its native environment error and no generated file",
-      |subject| {
-        (
-          matches!(
-            subject.2,
-            Err(BuildScriptError::PackageVersion {
-              source: env::VarError::NotPresent,
-            })
-          ),
-          subject.1.as_slice(),
-          subject.3.is_err(),
-        ) == (true, BASE_DIRECTIVES, true)
+      |_fixture, failure| {
+        matches!(*failure, BuildScriptError::PackageVersion {
+          source: env::VarError::NotPresent,
+        })
       },
     )
     .map(drop)
-    .map_err(Box::new)
-    .map_err(BuildTestFailure::Generation)
   }
 
   /// Missing Cargo output authority is rejected before a module is written.
   #[test]
   fn generation_requires_a_cargo_output_directory() -> Result<(), BuildTestFailure> {
-    let fixture = TempDir::new("thiserror-build-no-output")?;
-    let mut inputs = environment_for(&fixture);
-    drop(inputs.remove("OUT_DIR"));
-    ensure_that(
-      generated(fixture, &inputs),
+    let observed = generated_with("thiserror-build-no-output", "OUT_DIR", None)?;
+    ensure_rejected(
+      observed,
       "missing output authority preserves its exact key and earlier directives",
-      |subject| {
-        (
-          matches!(&subject.2, Err(BuildScriptError::MissingEnvVar { key }) if key == "OUT_DIR"),
-          subject.1.as_slice(),
-          subject.3.is_err(),
-        ) == (true, BASE_DIRECTIVES, true)
-      },
+      |_fixture, failure| matches!(failure, BuildScriptError::MissingEnvVar { key } if key == "OUT_DIR"),
     )
     .map(drop)
-    .map_err(Box::new)
-    .map_err(BuildTestFailure::Generation)
   }
 
   /// An occupied parent retains the original module destination and filesystem error.
@@ -663,12 +665,10 @@ mod tests {
     fs::write(&occupied, "occupied").map_err(TestFailure::from)?;
     let mut inputs = environment_for(&fixture);
     inputs.extend([("OUT_DIR", occupied.into_os_string())]);
-    ensure_that(generated(fixture, &inputs), "module write failure retains its destination and native filesystem failure", |subject| {
-      (
-        matches!(&subject.2, Err(BuildScriptError::GeneratePrivateModule { path, source }) if (path.as_path(), source.kind()) == (subject.0.child("occupied").join("private.rs").as_path(), ErrorKind::NotADirectory)),
-        subject.1.as_slice(), subject.3.is_err(),
-      ) == (true, BASE_DIRECTIVES, true)
-    }).map(drop).map_err(Box::new).map_err(BuildTestFailure::Generation)
+    ensure_rejected(generated(fixture, &inputs), "module write failure retains its destination and native filesystem failure", |allocated, failure| {
+      matches!(failure, BuildScriptError::GeneratePrivateModule { path, source } if (path.as_path(), source.kind()) == (allocated.child("occupied").join("private.rs").as_path(), ErrorKind::NotADirectory))
+    })
+    .map(drop)
   }
 
   /// Non-Unicode package versions retain their original native environment payload.
@@ -676,13 +676,15 @@ mod tests {
   #[test]
   fn generation_preserves_non_unicode_package_version() -> Result<(), BuildTestFailure> {
     use std::os::unix::ffi::OsStringExt as _;
-    let fixture = TempDir::new("thiserror-build-non-unicode")?;
-    let mut inputs = environment_for(&fixture);
-    inputs.extend([("CARGO_PKG_VERSION_PATCH", OsString::from_vec(vec![0xFF]))]);
-    ensure_that(generated(fixture, &inputs), "non-Unicode version rejection retains the native input bytes", |subject| {
-      (matches!(&subject.2, Err(BuildScriptError::PackageVersion { source: env::VarError::NotUnicode(original) }) if original.as_encoded_bytes() == [0xFF]), subject.1.as_slice(), subject.3.is_err())
-        == (true, BASE_DIRECTIVES, true)
-    }).map(drop).map_err(Box::new).map_err(BuildTestFailure::Generation)
+    let observed = generated_with(
+      "thiserror-build-non-unicode",
+      "CARGO_PKG_VERSION_PATCH",
+      Some(OsString::from_vec(vec![0xFF])),
+    )?;
+    ensure_rejected(observed, "non-Unicode version rejection retains the native input bytes", |_fixture, failure| {
+      matches!(failure, BuildScriptError::PackageVersion { source: env::VarError::NotUnicode(original) } if original.as_encoded_bytes() == [0xFF])
+    })
+    .map(drop)
   }
 
   /// A rejected output writer preserves its native error and accepted-byte position.

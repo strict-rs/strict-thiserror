@@ -33,6 +33,8 @@ impl crate::ErrorExpansion for syn::DeriveInput {
 mod tests {
   use std::fmt;
 
+  use proc_macro2::Delimiter;
+  use proc_macro2::Group;
   use proc_macro2::TokenStream;
   use quote::quote;
   use strict_test_support::PredicateFailure;
@@ -164,7 +166,7 @@ mod tests {
           .as_ref()
           .map_err(Clone::clone)
           .and_then(|tokens| syn::parse2::<File>(tokens.clone()));
-        let diagnostics = parsed.as_ref().map(diagnostic_literals).unwrap_or_default();
+        let diagnostics = parsed.as_ref().map_or_default(diagnostic_literals);
         ExpansionObservation {
           fixture: fixture.clone(),
           expected,
@@ -221,29 +223,43 @@ mod tests {
         ),
         Some("#[error(fmt = ...)] is only supported in enums; for a struct, handwrite your own Display impl"),
       ),
-      (
-        quote!(
-          #[from]
-          struct Example;
-        ),
-        Some("not expected here; the #[from] attribute belongs on a specific field"),
-      ),
-      (
-        quote!(
-          #[source]
-          struct Example;
-        ),
-        Some("not expected here; the #[source] attribute belongs on a specific field"),
-      ),
-      (
-        quote!(
-          #[backtrace]
-          struct Example;
-        ),
-        Some("not expected here; the #[backtrace] attribute belongs on a specific field"),
-      ),
     ])
     .map(drop)
+  }
+
+  /// Field-owned attributes are rejected on containers and when repeated on one or several fields.
+  #[test]
+  fn field_attributes_preserve_placement_and_uniqueness() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    let cases = [
+      (
+        quote!(from),
+        "not expected here; the #[from] attribute belongs on a specific field",
+        "duplicate #[from] attribute",
+      ),
+      (
+        quote!(source),
+        "not expected here; the #[source] attribute belongs on a specific field",
+        "duplicate #[source] attribute",
+      ),
+      (
+        quote!(backtrace),
+        "not expected here; the #[backtrace] attribute belongs on a specific field",
+        "duplicate #[backtrace] attribute",
+      ),
+    ]
+    .into_iter()
+    .flat_map(|(attribute, misplaced, repeated)| {
+      [
+        (quote!(#[#attribute] struct Example;), Some(misplaced)),
+        (quote!(struct Example { #[#attribute] #[#attribute] field: Cause }), Some(repeated)),
+        (
+          quote!(struct Example { #[#attribute] first: Cause, #[#attribute] second: OtherCause }),
+          Some(repeated),
+        ),
+      ]
+    })
+    .collect::<Vec<_>>();
+    ensure_expansions(&cases).map(drop)
   }
 
   /// Conflicting display forms and incomplete variants retain their specific diagnostics.
@@ -339,6 +355,15 @@ mod tests {
         ),
         Some("not expected here; the #[error(...)] attribute belongs on top of a struct or an enum variant"),
       ),
+      (
+        quote!(
+          struct Example {
+            #[error(transparent)]
+            field: Cause,
+          }
+        ),
+        Some("#[error(transparent)] needs to go outside the enum or struct, not on an individual field"),
+      ),
     ])
     .map(drop)
   }
@@ -367,52 +392,10 @@ mod tests {
     .map(drop)
   }
 
-  /// Invalid source, conversion, backtrace, and lifetime relationships remain rejected.
+  /// Invalid source, conversion, and lifetime relationships remain rejected.
   #[test]
   fn rejected_field_relationships_preserve_diagnostics() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
     ensure_expansions(&[
-      (
-        quote!(
-          struct Example {
-            #[from]
-            first:  Cause,
-            #[from]
-            second: OtherCause,
-          }
-        ),
-        Some("duplicate #[from] attribute"),
-      ),
-      (
-        quote!(
-          struct Example {
-            #[source]
-            first:  Cause,
-            #[source]
-            second: OtherCause,
-          }
-        ),
-        Some("duplicate #[source] attribute"),
-      ),
-      (
-        quote!(
-          struct Example {
-            #[backtrace]
-            first:  Trace,
-            #[backtrace]
-            second: OtherTrace,
-          }
-        ),
-        Some("duplicate #[backtrace] attribute"),
-      ),
-      (
-        quote!(
-          struct Example {
-            #[error(transparent)]
-            field: Cause,
-          }
-        ),
-        Some("#[error(transparent)] needs to go outside the enum or struct, not on an individual field"),
-      ),
       (
         quote!(
           struct Example {
@@ -462,40 +445,10 @@ mod tests {
     .map(drop)
   }
 
-  /// Duplicate attributes remain rejected at their native parser and validation owners.
+  /// Repeated display, transparent, and formatter attributes remain rejected by their parser.
   #[test]
-  fn duplicate_attributes_preserve_diagnostics() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+  fn duplicate_error_attributes_preserve_diagnostics() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
     ensure_expansions(&[
-      (
-        quote!(
-          struct Example {
-            #[source]
-            #[source]
-            field: Cause,
-          }
-        ),
-        Some("duplicate #[source] attribute"),
-      ),
-      (
-        quote!(
-          struct Example {
-            #[from]
-            #[from]
-            field: Cause,
-          }
-        ),
-        Some("duplicate #[from] attribute"),
-      ),
-      (
-        quote!(
-          struct Example {
-            #[backtrace]
-            #[backtrace]
-            field: Trace,
-          }
-        ),
-        Some("duplicate #[backtrace] attribute"),
-      ),
       (
         quote!(
           #[error(transparent)]
@@ -630,6 +583,117 @@ mod tests {
         None,
       ),
     ])
+    .map(drop)
+  }
+
+  /// Field shorthand is recognized after operators, inside delimiters, and beside range syntax.
+  #[test]
+  fn nested_expression_positions_accept_field_shorthand() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    let captured = Group::new(Delimiter::None, quote!(1 + 1));
+    ensure_expansions(&[
+      (
+        quote!(
+          #[error("{}", if *.short { .first } else { .second })]
+          struct Example {
+            short:  bool,
+            first:  u8,
+            second: u8,
+          }
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("{:?}", &.values[..2])]
+          struct Example {
+            values: [u8; 3],
+          }
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("{:?}", [.0, .1])]
+          struct Example(u8, u8);
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("{}", #captured)]
+          struct Example;
+        ),
+        None,
+      ),
+    ])
+    .map(drop)
+  }
+
+  /// Messages the derive cannot interpret still emit both implementations for the compiler to
+  /// diagnose.
+  #[test]
+  fn malformed_messages_remain_for_the_compiler() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    let cases = ["{", "{field", "{99999999999}", "{r#field}", "{_}"].map(|message| {
+      (
+        quote!(
+          #[error(#message)]
+          struct Example {
+            field: u8,
+          }
+        ),
+        None,
+      )
+    });
+    ensure_expansions(&cases).map(drop)
+  }
+
+  /// Padding, colliding argument names, and opaque argument syntax retain valid implementations.
+  #[test]
+  fn explicit_arguments_keep_precedence_over_generated_names() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    ensure_expansions(&[
+      (
+        quote!(
+          #[error("{field:>5}")]
+          struct Example {
+            field: u8,
+          }
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("{field} {display_argument_field}", display_argument_field = 1)]
+          struct Example {
+            field: u8,
+          }
+        ),
+        None,
+      ),
+      (
+        quote!(
+          #[error("{field}" .opaque, field = 1)]
+          struct Example {
+            field: u8,
+          }
+        ),
+        None,
+      ),
+    ])
+    .map(drop)
+  }
+
+  /// An automatically recognized enum backtrace remains independent of its variant's source.
+  #[test]
+  fn enum_backtraces_remain_independent_of_sources() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    ensure_expansions(&[(
+      quote!(
+        enum Example {
+          #[error("message")]
+          Failure { source: Cause, backtrace: Backtrace },
+        }
+      ),
+      None,
+    )])
     .map(drop)
   }
 

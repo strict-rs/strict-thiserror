@@ -1,5 +1,8 @@
 //! Derives remain compatible with strict caller lint policy and borrowed conversions.
 
+/// Shared native source assertion vocabulary.
+pub mod sources;
+
 /// Caller lint contracts apply to the complete concrete test owners.
 #[cfg(test)]
 mod tests {
@@ -10,6 +13,9 @@ mod tests {
   use strict_test_support::PredicateFailure;
   use strict_test_support::ensure_that;
   use thiserror::Error;
+
+  use super::sources::ensure_io_source;
+  use super::sources::has_io_source;
 
   /// A unit derive does not require qualifications to be suppressed.
   #[derive(Debug, Error)]
@@ -56,12 +62,7 @@ mod tests {
     ensure_that(text, "generated implementations retain the native borrow lifetime", |subject| {
       let borrowed = BorrowedError::Borrowed(subject.as_str());
       let converted = BorrowedError::from(IoError::from(ErrorKind::NotFound));
-      borrowed.to_string() == subject.as_str()
-        && borrowed.source().is_none()
-        && converted
-          .source()
-          .and_then(|cause| cause.downcast_ref::<IoError>())
-          .is_some_and(|cause| cause.kind() == ErrorKind::NotFound)
+      borrowed.to_string() == subject.as_str() && borrowed.source().is_none() && has_io_source(&converted, ErrorKind::NotFound)
     })
     .map(drop)
   }
@@ -69,17 +70,10 @@ mod tests {
   /// An ordinary conversion does not introduce explicit unnecessary lifetime parameters.
   #[test]
   fn test_forbid_needless_lifetimes() -> Result<(), PredicateFailure<BorrowedError<'static>>> {
-    let owner = BorrowedError::from(IoError::from(ErrorKind::Interrupted));
-    ensure_that(
-      owner,
-      "conversion retains its native source under the inherited lifetime policy",
-      |subject| {
-        subject.to_string() == "I/O"
-          && subject
-            .source()
-            .and_then(|cause| cause.downcast_ref::<IoError>())
-            .is_some_and(|cause| cause.kind() == ErrorKind::Interrupted)
-      },
+    ensure_io_source(
+      BorrowedError::from(IoError::from(ErrorKind::Interrupted)),
+      "I/O",
+      ErrorKind::Interrupted,
     )
     .map(drop)
   }

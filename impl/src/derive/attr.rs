@@ -276,28 +276,7 @@ fn parse_token_expr(input: ParseStream<'_>, mut begin_expr: bool) -> Result<Toke
       continue;
     }
 
-    begin_expr = input.peek(Token![break])
-      || input.peek(Token![continue])
-      || input.peek(Token![if])
-      || input.peek(Token![in])
-      || input.peek(Token![match])
-      || input.peek(Token![mut])
-      || input.peek(Token![return])
-      || input.peek(Token![while])
-      || input.peek(Token![+])
-      || input.peek(Token![&])
-      || input.peek(Token![!])
-      || input.peek(Token![^])
-      || input.peek(Token![,])
-      || input.peek(Token![/])
-      || input.peek(Token![=])
-      || input.peek(Token![>])
-      || input.peek(Token![<])
-      || input.peek(Token![|])
-      || input.peek(Token![%])
-      || input.peek(Token![;])
-      || input.peek(Token![*])
-      || input.peek(Token![-]);
+    begin_expr = precedes_expression(input);
 
     let token: TokenTree = if input.peek(token::Paren) {
       let content;
@@ -326,6 +305,36 @@ fn parse_token_expr(input: ParseStream<'_>, mut begin_expr: bool) -> Result<Toke
     tokens.push(token);
   }
   Ok(TokenStream::from_iter(tokens))
+}
+
+/// Recognize a keyword or operator after which a leading `.` starts field shorthand.
+#[allow(
+  clippy::single_call_fn,
+  reason = "the keywords and operators that open an expression are one grammar decision, separate from scanning and rebuilding tokens"
+)]
+fn precedes_expression(input: ParseStream<'_>) -> bool {
+  input.peek(Token![break])
+    || input.peek(Token![continue])
+    || input.peek(Token![if])
+    || input.peek(Token![in])
+    || input.peek(Token![match])
+    || input.peek(Token![mut])
+    || input.peek(Token![return])
+    || input.peek(Token![while])
+    || input.peek(Token![+])
+    || input.peek(Token![&])
+    || input.peek(Token![!])
+    || input.peek(Token![^])
+    || input.peek(Token![,])
+    || input.peek(Token![/])
+    || input.peek(Token![=])
+    || input.peek(Token![>])
+    || input.peek(Token![<])
+    || input.peek(Token![|])
+    || input.peek(Token![%])
+    || input.peek(Token![;])
+    || input.peek(Token![*])
+    || input.peek(Token![-])
 }
 
 /// Consume one member access after a leading `.` in expression position:

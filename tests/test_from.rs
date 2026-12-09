@@ -1,15 +1,20 @@
 //! Derived conversions retain concrete source errors and optional wrapping.
 
+/// Shared native source assertion vocabulary.
+pub mod sources;
+
 /// Exercise every supported conversion shape through its native error owner.
 #[cfg(test)]
 mod tests {
-  use std::error::Error as StdError;
+  use std::error::Error as _;
   use std::io::Error as IoError;
   use std::io::ErrorKind;
 
   use strict_test_support::PredicateFailure;
   use strict_test_support::ensure_that;
   use thiserror::Error;
+
+  use super::sources::ensure_io_source;
 
   /// Conversion into a named source field.
   #[derive(Debug, Error)]
@@ -94,20 +99,6 @@ mod tests {
     Io(#[from] IoError),
   }
 
-  /// Inspect source identity and kind while retaining the complete converted owner.
-  ///
-  /// # Errors
-  /// Returns the original owner when its display, concrete source, or native kind differs.
-  fn ensure_io_source<Subject: StdError>(subject: Subject, expected: ErrorKind) -> Result<Subject, PredicateFailure<Subject>> {
-    ensure_that(subject, "conversion preserves the complete native I/O source", |observed| {
-      observed.to_string() == "..."
-        && observed
-          .source()
-          .and_then(|cause| cause.downcast_ref::<IoError>())
-          .is_some_and(|cause| cause.kind() == expected)
-    })
-  }
-
   /// Each conversion shape executes its own assertion and retains its own concrete failure.
   macro_rules! conversion_cases {
     ($($name:ident => $target:ty),+ $(,)?) => {
@@ -115,7 +106,7 @@ mod tests {
         /// Derived From preserves this shape's native source and display.
         #[test]
         fn $name() -> Result<(), PredicateFailure<$target>> {
-          ensure_io_source(<$target>::from(IoError::from(ErrorKind::NotFound)), ErrorKind::NotFound).map(drop)
+          ensure_io_source(<$target>::from(IoError::from(ErrorKind::NotFound)), "...", ErrorKind::NotFound).map(drop)
         }
       )+
     };

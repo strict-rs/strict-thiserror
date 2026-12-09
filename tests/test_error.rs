@@ -1,5 +1,8 @@
 //! Error-only derives preserve caller-defined Display implementations and concrete sources.
 
+/// Shared native source assertion vocabulary.
+pub mod sources;
+
 /// The derive supplies Error while each caller owns its display contract.
 #[cfg(test)]
 mod tests {
@@ -13,6 +16,8 @@ mod tests {
   use strict_test_support::PredicateFailure;
   use strict_test_support::ensure_that;
   use thiserror::Error;
+
+  use super::sources::ensure_io_source;
 
   /// Named fields remain native diagnostic data when display is caller-owned.
   #[derive(Debug, Error)]
@@ -126,36 +131,22 @@ mod tests {
     .map(drop)
   }
 
-  /// Concrete sources stay attached to their original caller-displayed owners.
+  /// A concrete standard source stays attached to its original caller-displayed owner.
   #[test]
-  fn caller_display_preserves_concrete_sources() -> Result<(), PredicateFailure<(WithSource, WithAnyhow)>> {
-    let owners = (
-      WithSource {
-        cause: IoError::from(ErrorKind::NotFound),
-      },
-      WithAnyhow {
-        cause: anyhow::Error::new(IoError::from(ErrorKind::PermissionDenied)),
-      },
-    );
-    ensure_that(
-      owners,
-      "Error-only source selection retains typed standard and anyhow errors",
-      |observed| {
-        observed.0.to_string() == "WithSource"
-          && observed
-            .0
-            .source()
-            .and_then(|cause| cause.downcast_ref::<IoError>())
-            .is_some_and(|cause| cause.kind() == ErrorKind::NotFound)
-          && observed.1.to_string() == "WithAnyhow"
-          && observed
-            .1
-            .source()
-            .and_then(|cause| cause.downcast_ref::<IoError>())
-            .is_some_and(|cause| cause.kind() == ErrorKind::PermissionDenied)
-      },
-    )
-    .map(drop)
+  fn caller_display_preserves_a_concrete_source() -> Result<(), PredicateFailure<WithSource>> {
+    let owner = WithSource {
+      cause: IoError::from(ErrorKind::NotFound),
+    };
+    ensure_io_source(owner, "WithSource", ErrorKind::NotFound).map(drop)
+  }
+
+  /// An anyhow source exposes its typed root cause through the caller-displayed owner.
+  #[test]
+  fn caller_display_preserves_an_anyhow_source() -> Result<(), PredicateFailure<WithAnyhow>> {
+    let owner = WithAnyhow {
+      cause: anyhow::Error::new(IoError::from(ErrorKind::PermissionDenied)),
+    };
+    ensure_io_source(owner, "WithAnyhow", ErrorKind::PermissionDenied).map(drop)
   }
 
   /// All enum field shapes retain native source presence and absence.

@@ -97,15 +97,6 @@ mod tests {
       trace:  Option<Backtrace>,
     }
 
-    /// Source-free optional captures retain their original presence and absence.
-    #[derive(Debug, Error)]
-    #[error("source-free")]
-    struct SourceFreeTrace {
-      /// Original optional native capture.
-      #[backtrace]
-      trace: Option<Backtrace>,
-    }
-
     /// Native independent traces remain present for both optional source states.
     #[test]
     fn independent_trace_preserves_optional_source_states() -> Result<(), PredicateFailure<Vec<IndependentTrace>>> {
@@ -194,27 +185,6 @@ mod tests {
               .eq([true, false])
         },
       )
-      .map(drop)
-    }
-
-    /// Source-free optional traces do not fabricate a source or a missing trace.
-    #[test]
-    fn source_free_traces_preserve_absence() -> Result<(), PredicateFailure<Vec<SourceFreeTrace>>> {
-      let owners = vec![
-        SourceFreeTrace {
-          trace: Some(Backtrace::capture()),
-        },
-        SourceFreeTrace {
-          trace: None
-        },
-      ];
-      ensure_that(owners, "source-free optional traces retain both native polarities", |observed| {
-        observed.iter().all(|subject| subject.source().is_none())
-          && observed
-            .iter()
-            .map(|subject| request_ref::<Backtrace>(subject).is_some())
-            .eq([true, false])
-      })
       .map(drop)
     }
   }

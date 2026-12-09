@@ -15,8 +15,28 @@ mod tests {
   use strict_test_support::ensure_that;
   use thiserror::Error;
 
+  use super::rendering::RenderingBatchResult;
   use super::rendering::ensure_renderings;
   use super::rendering::ensure_renders;
+
+  /// A rejected message retains the accepted owners, the failing owner, and the unconsumed cases.
+  #[test]
+  fn rejected_renderings_retain_the_complete_batch() -> Result<(), impl StdError> {
+    #[derive(Error, Debug)]
+    #[error("{0}")]
+    struct Error(usize);
+
+    ensure_that(
+      ensure_renderings(vec![("1", Error(1)), ("unexpected", Error(2)), ("3", Error(3)), ("4", Error(4))]),
+      "the first mismatch stops the batch without discarding any owner",
+      |outcome| {
+        outcome
+          .as_ref()
+          .is_err_and(|failure| (failure.accepted.len(), failure.failed.subject.0, failure.remaining.len()) == (1, 2, 2))
+      },
+    )
+    .map(drop)
+  }
 
   #[test]
   fn test_braced() -> Result<(), impl StdError> {
@@ -144,6 +164,34 @@ mod tests {
   }
 
   #[test]
+  fn test_expression_positions() -> Result<(), impl StdError> {
+    #[derive(Error, Debug)]
+    #[error("{:?} {}", &.values[..2], if *.short { .first } else { .second })]
+    struct Error {
+      values: [u8; 3],
+      short:  bool,
+      first:  &'static str,
+      second: &'static str,
+    }
+
+    ensure_renderings(vec![
+      ("[1, 2] first", Error {
+        values: [1, 2, 3],
+        short:  true,
+        first:  "first",
+        second: "second",
+      }),
+      ("[4, 5] second", Error {
+        values: [4, 5, 6],
+        short:  false,
+        first:  "first",
+        second: "second",
+      }),
+    ])
+    .map(drop)
+  }
+
+  #[test]
   fn test_nested() -> Result<(), impl StdError> {
     #[derive(Error, Debug)]
     #[error("!bool = {}", not(*.0))]
@@ -156,17 +204,24 @@ mod tests {
     ensure_renders("!bool = false", Error(true)).map(drop)
   }
 
+  /// Allocated and borrowed message expressions render the same present and absent counts.
+  ///
+  /// # Errors
+  /// Returns the complete rendering batch when either message differs.
+  fn ensure_count_messages<Subject: Display>(construct: impl Fn(String, Option<usize>) -> Subject) -> RenderingBatchResult<Subject> {
+    ensure_renderings(vec![
+      ("error occurred with 1: ...", construct("...".to_owned(), Some(1))),
+      ("there was an empty error: ...", construct("...".to_owned(), None)),
+    ])
+  }
+
   #[test]
   fn test_match() -> Result<(), impl StdError> {
     #[derive(Error, Debug)]
     #[error("{intro}: {0}", intro = .1.as_ref().map_or_else(|| "there was an empty error".to_owned(), |number| format!("error occurred with {number}")))]
     struct Error(String, Option<usize>);
 
-    ensure_renderings(vec![
-      ("error occurred with 1: ...", Error("...".to_owned(), Some(1))),
-      ("there was an empty error: ...", Error("...".to_owned(), None)),
-    ])
-    .map(drop)
+    ensure_count_messages(Error).map(drop)
   }
 
   #[test]
@@ -188,11 +243,7 @@ mod tests {
       })]
     struct Error(String, Option<usize>);
 
-    ensure_renderings(vec![
-      ("error occurred with 1: ...", Error("...".to_owned(), Some(1))),
-      ("there was an empty error: ...", Error("...".to_owned(), None)),
-    ])
-    .map(drop)
+    ensure_count_messages(Error).map(drop)
   }
 
   /// Full rustc integration checks an uninhabited error's generated standard contracts.
@@ -485,6 +536,21 @@ mod tests {
     }
   }
 
+  /// Explicit and inherited formatter paths render the same numbers beside an ordinary message.
+  fn number_renderings<Subject>(
+    short: impl FnOnce(i16) -> Subject,
+    braced: impl FnOnce(i32) -> Subject,
+    long: impl FnOnce(i64) -> Subject,
+    other: impl FnOnce(bool) -> Subject,
+  ) -> Vec<(&'static str, Subject)> {
+    vec![
+      ("0o777", short(0o777)),
+      ("0o777", braced(0o777)),
+      ("777", long(0o777)),
+      ("...false", other(false)),
+    ]
+  }
+
   #[test]
   fn test_fmt_path() -> Result<(), impl StdError> {
     fn unit(formatter: &mut Formatter<'_>) -> FormatResult {
@@ -513,20 +579,22 @@ mod tests {
       Other(bool),
     }
 
-    ensure_renderings(vec![
+    let mut cases = number_renderings(
+      Error::I16,
+      |n| Error::I32 {
+        n,
+      },
+      Error::I64,
+      Error::Other,
+    );
+    cases.extend([
       ("unit=", Error::Unit),
       ("pair=10:0", Error::Tuple(10, 0)),
       ("pair=10:0", Error::Entry {
         left: 10, right: 0
       }),
-      ("0o777", Error::I16(0o777)),
-      ("0o777", Error::I32 {
-        n: 0o777
-      }),
-      ("777", Error::I64(0o777)),
-      ("...false", Error::Other(false)),
-    ])
-    .map(drop)
+    ]);
+    ensure_renderings(cases).map(drop)
   }
 
   #[test]
@@ -544,14 +612,14 @@ mod tests {
       Other(bool),
     }
 
-    ensure_renderings(vec![
-      ("0o777", Error::I16(0o777)),
-      ("0o777", Error::I32 {
-        n: 0o777
-      }),
-      ("777", Error::I64(0o777)),
-      ("...false", Error::Other(false)),
-    ])
+    ensure_renderings(number_renderings(
+      Error::I16,
+      |n| Error::I32 {
+        n,
+      },
+      Error::I64,
+      Error::Other,
+    ))
     .map(drop)
   }
 }
