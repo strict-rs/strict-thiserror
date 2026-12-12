@@ -1,5 +1,7 @@
 [package]
 name = "thiserror"
+publish = ["strict"]
+include = ["src/**", "build.rs", "build/**", "build_test.rs", "tests/**", "README.md", "LICENSE-*"]
 autotests = false
 version.workspace = true
 authors.workspace = true
@@ -111,7 +113,7 @@ rustdoc-args = [
 # ═════════════════════════════════════════════════════════════════════════════
 
 [workspace]
-members = ["./","impl", "tests/no-std", "stask"]
+members = ["./", "impl", "tests/no-std"]
 resolver = "3"
 
 # ─── Default metadata inherited by every member crate ───────────────────────
@@ -130,26 +132,23 @@ categories   = ["rust-patterns", "no-std"]
 
 # ─── Shared dependencies (populate here; members refer via `.workspace = true`) ─
 [workspace.dependencies]
-thiserror-impl = { version = "2.1.0", path = "impl" }
-thiserror = { version = "2.1.0",  default-features = false, path = "." }
+thiserror-impl = { version = "=2.1.0", path = "impl", registry = "strict" }
+thiserror = { version = "2.1.0", default-features = false, path = ".", registry = "strict" }
 # Test-only interoperability dependency; no production package inherits it.
 anyhow = { version = "1.0.105", default-features = false }
 ref-cast = "1.0.27"
 rustversion = "1.0.23"
 quote = "1.0.47"
 
-# Repository-owned extension runner.
-template-stask = { version = "0.6.1", path = "../template-rs/crates/template-stask"}
-
 # Tests use the core assertion vocabulary, without optional standard or snapshot helpers.
-strict-test-support = { version = "0.2.0", default-features = false, path = "../strict-standard-rs/crates/strict-test-support"}
+strict-test-support = { version = "0.2.0", default-features = false, registry = "strict" }
 
 # The derive implementation selects the syntax capabilities it consumes.
 syn = { version = "3", default-features = false, features = ["extra-traits", "full", "visit"] }
-proc-macro2 = { version = "1", features = ["span-locations"], path = "../strict-proc-macro" }
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 
 # Compile-diagnostic tests exercise the strict runner's typed result API.
-trybuild = { version = "1.0.126", path = "../strict-trybuild"}
+trybuild = { version = "1.0.128", registry = "strict" }
 
 # ─── Release profile: small, fast, abort-on-panic ──────────────────────────
 [profile.release]
@@ -180,29 +179,11 @@ overflow-checks  = true
 debug            = true
 
 [patch.crates-io]
+proc-macro2 = { version = "=1.0.108", registry = "strict" }
+quote = { version = "=1.0.48", registry = "strict" }
+syn = { version = "=3.0.11", registry = "strict" }
 thiserror = { version = "2.1.0", path = "." }
 thiserror-impl = { version = "2.1.0", path = "impl" }
-trybuild = {  version = "1.0.126", path = "../strict-trybuild"}
-proc-macro2 = { version = "1.0.107", path = "../strict-proc-macro"}
-"bpaf" = {  version = "0.10.0", path = "../strict-bpaf" }
-"chrono" = {  version = "0.5.0", path = "../strict-chrono" }
-"lock_api" = {  version = "0.5.0", path = "../parking_lot/lock_api" }
-"logos" = {  version = "0.17.0", path = "../strict-logos" }
-"logos-codegen" = {  version = "0.17.0", path = "../strict-logos/logos-codegen" }
-"logos-derive" = {  version = "0.17.0", path = "../strict-logos/logos-derive" }
-"parking_lot" = {  version = "0.13.0", path = "../parking_lot" }
-"parking_lot_core" = {  version = "0.10.0", path = "../parking_lot/core" }
-"rowan" = {  version = "0.17.0", path = "../strict-rowan" }
-"taplo" = {  version = "0.16.0", path = "../strict-taplo/crates/taplo" }
-
-[patch."https://github.com/strict-rs/strict-bpaf.git"]
-thiserror = { version = "2.1.0", path = "." }
-thiserror-impl = { version = "2.1.0", path = "impl" }
-
-[patch."https://github.com/strict-rs/strict-thiserror.git"]
-thiserror = { path = "." }
-thiserror-impl = { path = "impl" }
-thiserror_no_std_test = { path = "tests/no-std" }
 
 # ─── cargo-machete integration ─────────────────────────────────────────────
 [workspace.metadata.cargo-machete]

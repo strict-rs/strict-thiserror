@@ -339,8 +339,8 @@ fn precedes_expression(input: ParseStream<'_>) -> bool {
 
 /// Consume one member access after a leading `.` in expression position:
 /// `.ident` keeps the identifier as a local binding reference, `.0` becomes
-/// the `_0` binding, and a float literal such as `.0.0` is re-tokenized into
-/// `_0 . 0`. Returns `Ok(false)` without consuming anything when the tokens
+/// the `field_0` binding, and a float literal such as `.0.0` is re-tokenized into
+/// `field_0 . 0`. Returns `Ok(false)` without consuming anything when the tokens
 /// after the dot are not a member access this shorthand recognizes.
 #[allow(
   clippy::single_call_fn,
