@@ -1,17 +1,14 @@
 use std::error::Error as StdError;
 use std::io;
 
-use strict_test_support::TestFailure;
-use strict_test_support::ensure;
 use thiserror::Error;
 
 mod support;
 
-use support::ensure_display;
-use support::ensure_source;
+use support::assert_io_source;
 
 #[test]
-fn test_transparent_struct() -> Result<(), TestFailure> {
+fn test_transparent_struct() {
   #[derive(Error, Debug)]
   #[error(transparent)]
   struct Error(ErrorKind);
@@ -25,21 +22,19 @@ fn test_transparent_struct() -> Result<(), TestFailure> {
   }
 
   let error = Error(ErrorKind::E0);
-  ensure_display(&error, "E0", "transparent struct delegates display")?;
-  ensure(
+  assert_eq!(error.to_string(), "E0", "transparent struct delegates display");
+  assert!(
     StdError::source(&error).is_none(),
-    "source-absent transparent struct remains source-absent",
-  )?;
+    "source-absent transparent struct remains source-absent"
+  );
 
   let io = io::Error::other("oh no!");
   let error = Error(ErrorKind::from(io));
-  ensure_display(&error, "E1", "transparent struct delegates variant display")?;
-  let source = ensure_source::<io::Error>(&error, "transparent struct preserves its nested io::Error source")?;
-  ensure_display(source, "oh no!", "transparent struct preserves its nested source message")
+  assert_io_source(&error, "E1", "oh no!");
 }
 
 #[test]
-fn test_transparent_enum() -> Result<(), TestFailure> {
+fn test_transparent_enum() {
   #[derive(Error, Debug)]
   enum Error {
     #[error("this failed")]
@@ -49,17 +44,15 @@ fn test_transparent_enum() -> Result<(), TestFailure> {
   }
 
   let error = Error::This;
-  ensure_display(&error, "this failed", "ordinary enum variant preserves display")?;
-  ensure(StdError::source(&error).is_none(), "ordinary enum variant remains source-absent")?;
+  assert_eq!(error.to_string(), "this failed", "ordinary enum variant preserves display");
+  assert!(StdError::source(&error).is_none(), "ordinary enum variant remains source-absent");
 
   let error = Error::Other(anyhow::Error::new(io::Error::other("inner")).context("outer"));
-  ensure_display(&error, "outer", "transparent enum delegates anyhow context display")?;
-  let source = ensure_source::<io::Error>(&error, "transparent enum preserves the anyhow source chain")?;
-  ensure_display(source, "inner", "transparent enum exposes the inner source message")
+  assert_io_source(&error, "outer", "inner");
 }
 
 #[test]
-fn test_transparent_enum_with_default_message() -> Result<(), TestFailure> {
+fn test_transparent_enum_with_default_message() {
   #[derive(Error, Debug)]
   #[error("this failed: {0}_{1}")]
   enum Error {
@@ -69,17 +62,19 @@ fn test_transparent_enum_with_default_message() -> Result<(), TestFailure> {
   }
 
   let error = Error::This(-1, -1);
-  ensure_display(&error, "this failed: -1_-1", "enum default display applies to ordinary variants")?;
-  ensure(StdError::source(&error).is_none(), "default-message variant remains source-absent")?;
+  assert_eq!(
+    error.to_string(),
+    "this failed: -1_-1",
+    "enum default display applies to ordinary variants"
+  );
+  assert!(StdError::source(&error).is_none(), "default-message variant remains source-absent");
 
   let error = Error::Other(anyhow::Error::new(io::Error::other("inner")).context("outer"));
-  ensure_display(&error, "outer", "transparent variant overrides the enum default display")?;
-  let source = ensure_source::<io::Error>(&error, "transparent variant preserves the anyhow source chain")?;
-  ensure_display(source, "inner", "transparent variant exposes the inner source message")
+  assert_io_source(&error, "outer", "inner");
 }
 
 #[test]
-fn test_transparent_enum_generic() -> Result<(), TestFailure> {
+fn test_transparent_enum_generic() {
   #[derive(Error, Debug)]
   enum Error<E> {
     #[error("this failed")]
@@ -97,40 +92,36 @@ fn test_transparent_enum_generic() -> Result<(), TestFailure> {
   struct WithSource(#[source] io::Error);
 
   let error = Error::<Inner>::This;
-  ensure_display(&error, "this failed", "generic enum ordinary variant preserves display")?;
-  ensure(
+  assert_eq!(error.to_string(), "this failed", "generic enum ordinary variant preserves display");
+  assert!(
     StdError::source(&error).is_none(),
-    "generic enum ordinary variant remains source-absent",
-  )?;
+    "generic enum ordinary variant remains source-absent"
+  );
 
   let error = Error::Other(Inner);
-  ensure_display(&error, "inner error", "generic transparent variant delegates display")?;
-  ensure(
+  assert_eq!(error.to_string(), "inner error", "generic transparent variant delegates display");
+  assert!(
     StdError::source(&error).is_none(),
-    "generic transparent variant preserves an absent source",
-  )?;
+    "generic transparent variant preserves an absent source"
+  );
 
   let io = io::Error::other("oh no!");
   let error = Error::Other(WithSource(io));
-  ensure_display(&error, "wrapped", "generic transparent variant delegates wrapped display")?;
-  let source = ensure_source::<io::Error>(&error, "generic transparent variant preserves its typed source")?;
-  ensure_display(source, "oh no!", "generic transparent variant preserves its source message")
+  assert_io_source(&error, "wrapped", "oh no!");
 }
 
 #[test]
-fn test_anyhow() -> Result<(), TestFailure> {
+fn test_anyhow() {
   #[derive(Error, Debug)]
   #[error(transparent)]
   struct Any(#[from] anyhow::Error);
 
   let error = Any::from(anyhow::Error::new(io::Error::other("inner")).context("outer"));
-  ensure_display(&error, "outer", "transparent anyhow struct delegates context display")?;
-  let source = ensure_source::<io::Error>(&error, "transparent anyhow struct preserves its source chain")?;
-  ensure_display(source, "inner", "transparent anyhow struct exposes the inner source message")
+  assert_io_source(&error, "outer", "inner");
 }
 
 #[test]
-fn test_non_static() -> Result<(), TestFailure> {
+fn test_non_static() {
   #[derive(Error, Debug)]
   #[error(transparent)]
   struct Error<'a> {
@@ -148,13 +139,13 @@ fn test_non_static() -> Result<(), TestFailure> {
       token: "error"
     },
   };
-  ensure_display(
-    &error,
+  assert_eq!(
+    error.to_string(),
     "unexpected token: \"error\"",
-    "transparent borrowed non-source field preserves display",
-  )?;
-  ensure(
+    "transparent borrowed non-source field preserves display"
+  );
+  assert!(
     StdError::source(&error).is_none(),
-    "transparent borrowed non-source field remains source-absent",
-  )
+    "transparent borrowed non-source field remains source-absent"
+  );
 }

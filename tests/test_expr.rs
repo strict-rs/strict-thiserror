@@ -4,8 +4,6 @@ use core::fmt::Display;
 #[cfg(feature = "std")]
 use std::path::PathBuf;
 
-use strict_test_support::TestFailure;
-use strict_test_support::ensure_eq;
 use thiserror::Error;
 
 // Some of the elaborate cases from the rcc codebase, which is a C compiler in
@@ -55,46 +53,43 @@ pub enum RustupError {
   },
 }
 
-fn ensure_renders<T: Display>(expected: &str, actual: T) -> Result<(), TestFailure> {
-  ensure_eq(
-    &actual.to_string(),
-    &expected.to_owned(),
-    "the derived Display output matches the expected rendering",
-  )
+#[track_caller]
+fn assert<T: Display>(expected: &str, value: T) {
+  assert_eq!(expected, value.to_string());
 }
 
 #[test]
-fn test_rcc() -> Result<(), TestFailure> {
-  ensure_renders("cannot shift left by 32 or more bits (got 50)", CompilerError::TooManyShiftBits {
+fn test_rcc() {
+  assert("cannot shift left by 32 or more bits (got 50)", CompilerError::TooManyShiftBits {
     is_left: true,
     maximum: 32,
     current: 50,
-  })?;
+  });
 
-  ensure_renders("#error A B C", CompilerError::User(vec!["A", "B", "C"]))?;
+  assert("#error A B C", CompilerError::User(vec!["A", "B", "C"]));
 
-  ensure_renders("overflow while parsing signed integer literal", CompilerError::IntegerOverflow {
+  assert("overflow while parsing signed integer literal", CompilerError::IntegerOverflow {
     is_signed: Some(true),
-  })
+  });
 }
 
 #[test]
-fn test_rustup() -> Result<(), TestFailure> {
-  ensure_renders(
+fn test_rustup() {
+  assert(
     "toolchain 'nightly' does not contain component clipy; did you mean 'clippy'?",
     RustupError::UnknownComponent {
       name:       "nightly".to_owned(),
       component:  "clipy".to_owned(),
       suggestion: Some("clippy".to_owned()),
     },
-  )
+  );
 }
 
 // Regression test for https://github.com/dtolnay/thiserror/issues/335
 #[cfg(feature = "std")]
 #[test]
 #[allow(non_snake_case)]
-fn test_assoc_type_equality_constraint() -> Result<(), TestFailure> {
+fn test_assoc_type_equality_constraint() {
   pub trait Trait<T>: Display {
     type A;
   }
@@ -109,7 +104,43 @@ fn test_assoc_type_equality_constraint() -> Result<(), TestFailure> {
     pub A: PathBuf,
   }
 
-  ensure_renders("... 0", Error {
+  assert("... 0", Error {
     A: PathBuf::from("...")
-  })
+  });
+}
+
+// Regression test for https://github.com/dtolnay/thiserror/issues/332
+#[test]
+fn test_turbofish() {
+  #[derive(Error, Debug)]
+  #[error(
+        "{} {} {}",
+        None::<i32>.is_some(),
+        Vec::<Vec<u8>>::new().len(),
+        (0..3).filter(|_| Option::<Box<dyn Fn(u8) -> u8>>::None.is_none()).count(),
+    )]
+  pub struct Error;
+
+  assert("false 0 3", Error);
+}
+
+#[test]
+fn test_shorthand_in_struct_literal() {
+  #[derive(Debug)]
+  #[allow(dead_code)]
+  pub struct Pair<'a> {
+    first:  &'a u8,
+    second: &'a u8,
+  }
+
+  #[derive(Error, Debug)]
+  #[error("{:?}", Pair { first: .a, second: .b })]
+  pub struct Error {
+    a: u8,
+    b: u8,
+  }
+
+  assert("Pair { first: 1, second: 2 }", Error {
+    a: 1, b: 2
+  });
 }

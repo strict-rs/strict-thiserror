@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use std::iter;
 
 use proc_macro2::Delimiter;
-use proc_macro2::Span;
 use proc_macro2::TokenStream;
 use proc_macro2::TokenTree;
 use quote::ToTokens as _;
@@ -37,7 +36,7 @@ impl Display<'_> {
     let FmtArguments {
       named: user_named_args,
       first_unnamed,
-    } = explicit_named_args.parse2(raw_args)?;
+    } = explicit_named_args.parse2(raw_args).unwrap();
 
     let mut member_index = HashMap::new();
     let mut extra_positional_arguments_allowed = true;
@@ -71,16 +70,15 @@ impl Display<'_> {
         Some(next) => next,
         None => return Ok(()),
       };
-      if next.is_ascii_digit()
-        && !extra_positional_arguments_allowed
-        && let Some(first_unnamed) = &first_unnamed
-      {
-        let msg = format!("ambiguous reference to positional arguments by number in a {container}; change this to a named argument");
-        return Err(Error::new_spanned(first_unnamed, msg));
-      }
       let member = match next {
         '0'..='9' => {
           let int = take_int(&mut read);
+          if !extra_positional_arguments_allowed {
+            if let Some(first_unnamed) = &first_unnamed {
+              let msg = format!("ambiguous reference to positional arguments by number in a {container}; change this to a named argument");
+              return Err(Error::new_spanned(first_unnamed, msg));
+            }
+          }
           match int.parse::<u32>() {
             Ok(index) => MemberUnraw::Unnamed(Index {
               index,
@@ -89,18 +87,42 @@ impl Display<'_> {
             Err(_) => return Ok(()),
           }
         }
-        'a'..='z' | 'A'..='Z' | '_' => match named_member_shorthand(&mut read, &mut out, span, &user_named_args) {
-          Some(named) => named,
-          None => continue,
-        },
+        'a'..='z' | 'A'..='Z' | '_' => {
+          if read.starts_with("r#") {
+            continue;
+          }
+          let repr = take_ident(&mut read);
+          if repr == "_" {
+            // Invalid. Let rustc produce the diagnostic.
+            out += repr;
+            continue;
+          }
+          let ident = IdentUnraw::new(Ident::new(repr, span));
+          if user_named_args.contains(&ident) {
+            // Refers to a named argument written by the user, not to field.
+            out += repr;
+            continue;
+          }
+          MemberUnraw::Named(ident)
+        }
         _ => continue,
       };
       let end_spec = match read.find('}') {
         Some(end_spec) => end_spec,
         None => return Ok(()),
       };
+      // Rustc permits whitespace after the argument ({0 } or {0 :?}) and
+      // at the end of the format spec ({0:? }).
+      let spec = read[..end_spec].trim();
+      if !spec.is_empty() && !spec.starts_with(':') {
+        // Not a valid argument reference, e.g. field access like
+        // {span.line}. Let rustc produce the diagnostic without
+        // inferring a bound from the trailing character.
+        out += &member.to_string();
+        continue;
+      }
       let mut bonus_display = false;
-      let bound = match read[..end_spec].chars().next_back() {
+      let bound = match spec.chars().next_back() {
         Some('?') => Trait::Debug,
         Some('o') => Trait::Octal,
         Some('x') => Trait::LowerHex,
@@ -172,41 +194,12 @@ impl Display<'_> {
   }
 }
 
-/// Resolve one identifier interpolation in a `#[error("...")]` format string.
-///
-/// Returns the named field member to bind, or `None` when the text is left
-/// verbatim: raw identifiers stay unconsumed for the following scan, while `_`
-/// and arguments the caller named explicitly are consumed and replayed into
-/// `out`.
-#[allow(
-  clippy::single_call_fn,
-  reason = "the identifier arm of the shorthand scanner owns three verbatim-passthrough outcomes besides the member binding; naming that \
-            decision keeps the format-string scan loop within the workspace nesting policy"
-)]
-fn named_member_shorthand(read: &mut &str, out: &mut String, span: Span, user_named_args: &BTreeSet<IdentUnraw>) -> Option<MemberUnraw> {
-  if read.starts_with("r#") {
-    return None;
-  }
-  let repr = take_ident(read)?;
-  if repr == "_" {
-    // Invalid. Let rustc produce the diagnostic.
-    out.push_str(repr);
-    return None;
-  }
-  let ident = IdentUnraw::new(Ident::new(repr, span));
-  if user_named_args.contains(&ident) {
-    // Refers to a named argument written by the user, not to field.
-    out.push_str(repr);
-    return None;
-  }
-  Some(MemberUnraw::Named(ident))
-}
-
 struct FmtArguments {
   named:         BTreeSet<IdentUnraw>,
   first_unnamed: Option<TokenStream>,
 }
 
+#[allow(clippy::unnecessary_wraps)]
 fn explicit_named_args(input: ParseStream) -> Result<FmtArguments> {
   let ahead = input.fork();
   if let Ok(set) = try_explicit_named_args(&ahead) {
@@ -220,7 +213,7 @@ fn explicit_named_args(input: ParseStream) -> Result<FmtArguments> {
     return Ok(set);
   }
 
-  input.parse::<TokenStream>()?;
+  input.parse::<TokenStream>().unwrap();
   Ok(FmtArguments {
     named:         BTreeSet::new(),
     first_unnamed: None,
@@ -256,10 +249,10 @@ fn try_explicit_named_args(input: ParseStream) -> Result<FmtArguments> {
       scan_expr(input)?;
     }
 
-    if let Some(begin_unnamed) = begin_unnamed
-      && args.first_unnamed.is_none()
-    {
-      args.first_unnamed = Some(between(&begin_unnamed, input));
+    if let Some(begin_unnamed) = begin_unnamed {
+      if args.first_unnamed.is_none() {
+        args.first_unnamed = Some(between(&begin_unnamed, input));
+      }
     }
   }
 
@@ -294,10 +287,10 @@ fn is_syn_full() -> bool {
   // entire expansive syntax tree it comprises. So the following expression
   // being parsed to Expr::Block is a reliable indication that "full" is
   // enabled.
-  let probe = quote!({
+  let test = quote!({
     trait Trait {}
   });
-  match syn::parse2(probe) {
+  match syn::parse2(test) {
     Ok(Expr::Verbatim(_)) | Err(_) => false,
     Ok(Expr::Block(_)) => true,
     Ok(_) => unreachable!(),
@@ -312,14 +305,12 @@ fn take_int<'a>(read: &mut &'a str) -> &'a str {
       _ => break,
     }
   }
-  let Some((int, rest)) = read.split_at_checked(int_len) else {
-    return "";
-  };
+  let (int, rest) = read.split_at(int_len);
   *read = rest;
   int
 }
 
-fn take_ident<'a>(read: &mut &'a str) -> Option<&'a str> {
+fn take_ident<'a>(read: &mut &'a str) -> &'a str {
   let mut ident_len = 0;
   for ch in read.chars() {
     match ch {
@@ -327,9 +318,9 @@ fn take_ident<'a>(read: &mut &'a str) -> Option<&'a str> {
       _ => break,
     }
   }
-  let (ident, rest) = read.split_at_checked(ident_len)?;
+  let (ident, rest) = read.split_at(ident_len);
   *read = rest;
-  Some(ident)
+  ident
 }
 
 fn between<'a>(begin: ParseStream<'a>, end: ParseStream<'a>) -> TokenStream {

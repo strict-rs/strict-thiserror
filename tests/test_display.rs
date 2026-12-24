@@ -11,20 +11,14 @@ use core::fmt::{
   self,
 };
 
-use strict_test_support::TestFailure;
-use strict_test_support::ensure_eq;
 use thiserror::Error;
 
-fn ensure_renders<T: Display>(expected: &str, actual: T) -> Result<(), TestFailure> {
-  ensure_eq(
-    &actual.to_string(),
-    &expected.to_owned(),
-    "the derived Display output matches the expected rendering",
-  )
+fn assert<T: Display>(expected: &str, value: T) {
+  assert_eq!(expected, value.to_string());
 }
 
 #[test]
-fn test_braced() -> Result<(), TestFailure> {
+fn test_braced() {
   #[derive(Error, Debug)]
   #[error("braced error: {msg}")]
   struct Error {
@@ -32,44 +26,44 @@ fn test_braced() -> Result<(), TestFailure> {
   }
 
   let msg = "T".to_owned();
-  ensure_renders("braced error: T", Error {
+  assert("braced error: T", Error {
     msg,
-  })
+  });
 }
 
 #[test]
-fn test_braced_unused() -> Result<(), TestFailure> {
+fn test_braced_unused() {
   #[derive(Error, Debug)]
   #[error("braced error")]
   struct Error {
     extra: usize,
   }
 
-  ensure_renders("braced error", Error {
+  assert("braced error", Error {
     extra: 0
-  })
+  });
 }
 
 #[test]
-fn test_tuple() -> Result<(), TestFailure> {
+fn test_tuple() {
   #[derive(Error, Debug)]
   #[error("tuple error: {0}")]
   struct Error(usize);
 
-  ensure_renders("tuple error: 0", Error(0))
+  assert("tuple error: 0", Error(0));
 }
 
 #[test]
-fn test_unit() -> Result<(), TestFailure> {
+fn test_unit() {
   #[derive(Error, Debug)]
   #[error("unit error")]
   struct Error;
 
-  ensure_renders("unit error", Error)
+  assert("unit error", Error);
 }
 
 #[test]
-fn test_enum() -> Result<(), TestFailure> {
+fn test_enum() {
   #[derive(Error, Debug)]
   enum Error {
     #[error("braced error: {id}")]
@@ -80,15 +74,15 @@ fn test_enum() -> Result<(), TestFailure> {
     Unit,
   }
 
-  ensure_renders("braced error: 0", Error::Braced {
+  assert("braced error: 0", Error::Braced {
     id: 0
-  })?;
-  ensure_renders("tuple error: 0", Error::Tuple(0))?;
-  ensure_renders("unit error", Error::Unit)
+  });
+  assert("tuple error: 0", Error::Tuple(0));
+  assert("unit error", Error::Unit);
 }
 
 #[test]
-fn test_constants() -> Result<(), TestFailure> {
+fn test_constants() {
   #[derive(Error, Debug)]
   #[error("{MSG}: {id:?} (code {CODE:?})")]
   struct Error {
@@ -98,13 +92,13 @@ fn test_constants() -> Result<(), TestFailure> {
   const MSG: &str = "failed to do";
   const CODE: usize = 9;
 
-  ensure_renders("failed to do: \"\" (code 9)", Error {
+  assert("failed to do: \"\" (code 9)", Error {
     id: ""
-  })
+  });
 }
 
 #[test]
-fn test_inherit() -> Result<(), TestFailure> {
+fn test_inherit() {
   #[derive(Error, Debug)]
   #[error("{0}")]
   enum Error {
@@ -113,29 +107,29 @@ fn test_inherit() -> Result<(), TestFailure> {
     Other(&'static str),
   }
 
-  ensure_renders("some error", Error::Some("some error"))?;
-  ensure_renders("other error", Error::Other("..."))
+  assert("some error", Error::Some("some error"));
+  assert("other error", Error::Other("..."));
 }
 
 #[test]
-fn test_brace_escape() -> Result<(), TestFailure> {
+fn test_brace_escape() {
   #[derive(Error, Debug)]
   #[error("fn main() {{}}")]
   struct Error;
 
-  ensure_renders("fn main() {}", Error)
+  assert("fn main() {}", Error);
 }
 
 #[test]
-fn test_expr() -> Result<(), TestFailure> {
+fn test_expr() {
   #[derive(Error, Debug)]
   #[error("1 + 1 = {}", 1 + 1)]
   struct Error;
-  ensure_renders("1 + 1 = 2", Error)
+  assert("1 + 1 = 2", Error);
 }
 
 #[test]
-fn test_nested() -> Result<(), TestFailure> {
+fn test_nested() {
   #[derive(Error, Debug)]
   #[error("!bool = {}", not(.0))]
   struct Error(bool);
@@ -145,11 +139,11 @@ fn test_nested() -> Result<(), TestFailure> {
     !*bool
   }
 
-  ensure_renders("!bool = false", Error(true))
+  assert("!bool = false", Error(true));
 }
 
 #[test]
-fn test_match() -> Result<(), TestFailure> {
+fn test_match() {
   #[derive(Error, Debug)]
   #[error("{intro}: {0}", intro = match .1 {
         Some(n) => format!("error occurred with {}", n),
@@ -157,12 +151,12 @@ fn test_match() -> Result<(), TestFailure> {
     })]
   struct Error(String, Option<usize>);
 
-  ensure_renders("error occurred with 1: ...", Error("...".to_owned(), Some(1)))?;
-  ensure_renders("there was an empty error: ...", Error("...".to_owned(), None))
+  assert("error occurred with 1: ...", Error("...".to_owned(), Some(1)));
+  assert("there was an empty error: ...", Error("...".to_owned(), None));
 }
 
 #[test]
-fn test_nested_display() -> Result<(), TestFailure> {
+fn test_nested_display() {
   // Same behavior as the one in `test_match`, but without String allocations.
   #[derive(Error, Debug)]
   #[error("{}", {
@@ -180,8 +174,8 @@ fn test_nested_display() -> Result<(), TestFailure> {
     })]
   struct Error(String, Option<usize>);
 
-  ensure_renders("error occurred with 1: ...", Error("...".to_owned(), Some(1)))?;
-  ensure_renders("there was an empty error: ...", Error("...".to_owned(), None))
+  assert("error occurred with 1: ...", Error("...".to_owned(), Some(1)));
+  assert("there was an empty error: ...", Error("...".to_owned(), None));
 }
 
 #[test]
@@ -195,7 +189,7 @@ fn test_void() {
 }
 
 #[test]
-fn test_mixed() -> Result<(), TestFailure> {
+fn test_mixed() {
   #[derive(Error, Debug)]
   #[error("a={a} :: b={} :: c={c} :: d={d}", 1, c = 2, d = 3)]
   struct Error {
@@ -203,13 +197,13 @@ fn test_mixed() -> Result<(), TestFailure> {
     d: usize,
   }
 
-  ensure_renders("a=0 :: b=1 :: c=2 :: d=3", Error {
+  assert("a=0 :: b=1 :: c=2 :: d=3", Error {
     a: 0, d: 0
-  })
+  });
 }
 
 #[test]
-fn test_ints() -> Result<(), TestFailure> {
+fn test_ints() {
   #[derive(Error, Debug)]
   enum Error {
     #[error("error {0}")]
@@ -218,14 +212,14 @@ fn test_ints() -> Result<(), TestFailure> {
     Struct { v: usize },
   }
 
-  ensure_renders("error 9", Error::Tuple(9, 0))?;
-  ensure_renders("error ?", Error::Struct {
+  assert("error 9", Error::Tuple(9, 0));
+  assert("error ?", Error::Struct {
     v: 0
-  })
+  });
 }
 
 #[test]
-fn test_trailing_comma() -> Result<(), TestFailure> {
+fn test_trailing_comma() {
   #[derive(Error, Debug)]
     #[error(
         "error {0}",
@@ -233,11 +227,27 @@ fn test_trailing_comma() -> Result<(), TestFailure> {
     #[rustfmt::skip]
     struct Error(char);
 
-  ensure_renders("error ?", Error('?'))
+  assert("error ?", Error('?'));
 }
 
 #[test]
-fn test_field() -> Result<(), TestFailure> {
+fn test_whitespace_in_spec() {
+  #[derive(Error, Debug)]
+  enum Error {
+    #[error("[{0 }] [{0 :? }]")]
+    TupleSpace(i32),
+    #[error("[{field }] [{field:x }]")]
+    StructSpace { field: usize },
+  }
+
+  assert("[0] [0]", Error::TupleSpace(0));
+  assert("[26] [1a]", Error::StructSpace {
+    field: 26
+  });
+}
+
+#[test]
+fn test_field() {
   #[derive(Debug)]
   struct Inner {
     data: usize,
@@ -247,16 +257,16 @@ fn test_field() -> Result<(), TestFailure> {
   #[error("{}", .0.data)]
   struct Error(Inner);
 
-  ensure_renders(
+  assert(
     "0",
     Error(Inner {
       data: 0
     }),
-  )
+  );
 }
 
 #[test]
-fn test_nested_tuple_field() -> Result<(), TestFailure> {
+fn test_nested_tuple_field() {
   #[derive(Debug)]
   struct Inner(usize);
 
@@ -264,11 +274,11 @@ fn test_nested_tuple_field() -> Result<(), TestFailure> {
   #[error("{}", .0.0)]
   struct Error(Inner);
 
-  ensure_renders("0", Error(Inner(0)))
+  assert("0", Error(Inner(0)));
 }
 
 #[test]
-fn test_pointer() -> Result<(), TestFailure> {
+fn test_pointer() {
   #[derive(Error, Debug)]
   #[error("{field:p}")]
   pub struct Struct {
@@ -278,15 +288,11 @@ fn test_pointer() -> Result<(), TestFailure> {
   let s = Struct {
     field: Box::new(-1)
   };
-  ensure_eq(
-    &s.to_string(),
-    &format!("{:p}", s.field),
-    "the {field:p} shorthand renders the box's pointer address",
-  )
+  assert_eq!(s.to_string(), format!("{:p}", s.field));
 }
 
 #[test]
-fn test_macro_rules_variant_from_call_site() -> Result<(), TestFailure> {
+fn test_macro_rules_variant_from_call_site() {
   // Regression test for https://github.com/dtolnay/thiserror/issues/86
 
   macro_rules! decl_error {
@@ -307,12 +313,12 @@ fn test_macro_rules_variant_from_call_site() -> Result<(), TestFailure> {
 
   decl_error!(Repro(u8));
 
-  ensure_renders("0", Error0::Repro(0))?;
-  ensure_renders("0", Error1::Repro(0))
+  assert("0", Error0::Repro(0));
+  assert("0", Error1::Repro(0));
 }
 
 #[test]
-fn test_macro_rules_message_from_call_site() -> Result<(), TestFailure> {
+fn test_macro_rules_message_from_call_site() {
   // Regression test for https://github.com/dtolnay/thiserror/issues/398
 
   macro_rules! decl_error {
@@ -331,58 +337,58 @@ fn test_macro_rules_message_from_call_site() -> Result<(), TestFailure> {
       Named { x: u8 },
   }
 
-  ensure_renders("0", Error::Unnamed(0))?;
-  ensure_renders("0", Error::Named {
+  assert("0", Error::Unnamed(0));
+  assert("0", Error::Named {
     x: 0
-  })
+  });
 }
 
 #[test]
-fn test_raw() -> Result<(), TestFailure> {
+fn test_raw() {
   #[derive(Error, Debug)]
   #[error("braced raw error: {fn}")]
   struct Error {
     r#fn: &'static str,
   }
 
-  ensure_renders("braced raw error: T", Error {
+  assert("braced raw error: T", Error {
     r#fn: "T"
-  })
+  });
 }
 
 #[test]
-fn test_raw_enum() -> Result<(), TestFailure> {
+fn test_raw_enum() {
   #[derive(Error, Debug)]
   enum Error {
     #[error("braced raw error: {fn}")]
     Braced { r#fn: &'static str },
   }
 
-  ensure_renders("braced raw error: T", Error::Braced {
+  assert("braced raw error: T", Error::Braced {
     r#fn: "T"
-  })
+  });
 }
 
 #[test]
-fn test_keyword() -> Result<(), TestFailure> {
+fn test_keyword() {
   #[derive(Error, Debug)]
   #[error("error: {type}", type = 1)]
   struct Error;
 
-  ensure_renders("error: 1", Error)
+  assert("error: 1", Error);
 }
 
 #[test]
-fn test_self() -> Result<(), TestFailure> {
+fn test_self() {
   #[derive(Error, Debug)]
   #[error("error: {self:?}")]
   struct Error;
 
-  ensure_renders("error: Error", Error)
+  assert("error: Error", Error);
 }
 
 #[test]
-fn test_str_special_chars() -> Result<(), TestFailure> {
+fn test_str_special_chars() {
   #[derive(Error, Debug)]
   pub enum Error {
     #[error("brace left {{")]
@@ -403,18 +409,18 @@ fn test_str_special_chars() -> Result<(), TestFailure> {
     Escape24,
   }
 
-  ensure_renders("brace left {", Error::BraceLeft)?;
-  ensure_renders("brace left 2 {", Error::BraceLeft2)?;
-  ensure_renders("brace left 3 {", Error::BraceLeft3)?;
-  ensure_renders("brace right }", Error::BraceRight)?;
-  ensure_renders("brace right 2 }", Error::BraceRight2)?;
-  ensure_renders("brace right 3 }", Error::BraceRight3)?;
-  ensure_renders("new_line", Error::NewLine)?;
-  ensure_renders("escape24 x", Error::Escape24)
+  assert("brace left {", Error::BraceLeft);
+  assert("brace left 2 {", Error::BraceLeft2);
+  assert("brace left 3 {", Error::BraceLeft3);
+  assert("brace right }", Error::BraceRight);
+  assert("brace right 2 }", Error::BraceRight2);
+  assert("brace right 3 }", Error::BraceRight3);
+  assert("new_line", Error::NewLine);
+  assert("escape24 x", Error::Escape24);
 }
 
 #[test]
-fn test_raw_str() -> Result<(), TestFailure> {
+fn test_raw_str() {
   #[derive(Error, Debug)]
   pub enum Error {
     #[error(r#"raw brace left {{"#)]
@@ -427,10 +433,10 @@ fn test_raw_str() -> Result<(), TestFailure> {
     BraceRight2,
   }
 
-  ensure_renders(r#"raw brace left {"#, Error::BraceLeft)?;
-  ensure_renders(r#"raw brace left 2 \x7B"#, Error::BraceLeft2)?;
-  ensure_renders(r#"raw brace right }"#, Error::BraceRight)?;
-  ensure_renders(r#"raw brace right 2 \x7D"#, Error::BraceRight2)
+  assert(r#"raw brace left {"#, Error::BraceLeft);
+  assert(r#"raw brace left 2 \x7B"#, Error::BraceLeft2);
+  assert(r#"raw brace right }"#, Error::BraceRight);
+  assert(r#"raw brace right 2 \x7D"#, Error::BraceRight2);
 }
 
 mod util {
@@ -439,13 +445,13 @@ mod util {
     self,
   };
 
-  pub fn octal<T: Octal>(number: &T, formatter: &mut fmt::Formatter) -> fmt::Result {
-    write!(formatter, "0o{:o}", number)
+  pub fn octal<T: Octal>(value: &T, formatter: &mut fmt::Formatter) -> fmt::Result {
+    write!(formatter, "0o{:o}", value)
   }
 }
 
 #[test]
-fn test_fmt_path() -> Result<(), TestFailure> {
+fn test_fmt_path() {
   fn unit(formatter: &mut fmt::Formatter) -> fmt::Result {
     formatter.write_str("unit=")
   }
@@ -472,21 +478,21 @@ fn test_fmt_path() -> Result<(), TestFailure> {
     Other(bool),
   }
 
-  ensure_renders("unit=", Error::Unit)?;
-  ensure_renders("pair=10:0", Error::Tuple(10, 0))?;
-  ensure_renders("pair=10:0", Error::Entry {
+  assert("unit=", Error::Unit);
+  assert("pair=10:0", Error::Tuple(10, 0));
+  assert("pair=10:0", Error::Entry {
     k: 10, v: 0
-  })?;
-  ensure_renders("0o777", Error::I16(0o777))?;
-  ensure_renders("0o777", Error::I32 {
+  });
+  assert("0o777", Error::I16(0o777));
+  assert("0o777", Error::I32 {
     n: 0o777
-  })?;
-  ensure_renders("777", Error::I64(0o777))?;
-  ensure_renders("...false", Error::Other(false))
+  });
+  assert("777", Error::I64(0o777));
+  assert("...false", Error::Other(false));
 }
 
 #[test]
-fn test_fmt_path_inherited() -> Result<(), TestFailure> {
+fn test_fmt_path_inherited() {
   #[derive(Error, Debug)]
   #[error(fmt = crate::util::octal)]
   pub enum Error {
@@ -500,10 +506,10 @@ fn test_fmt_path_inherited() -> Result<(), TestFailure> {
     Other(bool),
   }
 
-  ensure_renders("0o777", Error::I16(0o777))?;
-  ensure_renders("0o777", Error::I32 {
+  assert("0o777", Error::I16(0o777));
+  assert("0o777", Error::I32 {
     n: 0o777
-  })?;
-  ensure_renders("777", Error::I64(0o777))?;
-  ensure_renders("...false", Error::Other(false))
+  });
+  assert("777", Error::I64(0o777));
+  assert("...false", Error::Other(false));
 }

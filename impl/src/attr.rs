@@ -209,6 +209,7 @@ fn parse_error_attribute<'a>(attrs: &mut Attrs<'a>, attr: &'a Attribute) -> Resu
 
 fn parse_token_expr(input: ParseStream, mut begin_expr: bool) -> Result<TokenStream> {
   let mut tokens = Vec::new();
+  let mut turbofish = 0usize;
   while !input.is_empty() {
     if input.peek(token::Group) {
       let group: TokenTree = input.parse()?;
@@ -217,10 +218,59 @@ fn parse_token_expr(input: ParseStream, mut begin_expr: bool) -> Result<TokenStr
       continue;
     }
 
-    if begin_expr && input.peek(Token![.]) && consume_member_access(input, &mut tokens)? {
-      begin_expr = false;
-      continue;
+    if begin_expr && input.peek(Token![.]) {
+      if input.peek2(Ident) {
+        input.parse::<Token![.]>()?;
+        begin_expr = false;
+        continue;
+      } else if input.peek2(LitInt) {
+        input.parse::<Token![.]>()?;
+        let int: Index = input.parse()?;
+        tokens.push({
+          let ident = format_ident!("_{}", int.index, span = int.span);
+          TokenTree::Ident(ident)
+        });
+        begin_expr = false;
+        continue;
+      } else if input.peek2(LitFloat) {
+        let ahead = input.fork();
+        ahead.parse::<Token![.]>()?;
+        let float: LitFloat = ahead.parse()?;
+        let repr = float.to_string();
+        let mut indices = repr.split('.').map(syn::parse_str::<Index>);
+        if let (Some(Ok(first)), Some(Ok(second)), None) = (indices.next(), indices.next(), indices.next()) {
+          input.advance_to(&ahead);
+          tokens.push({
+            let ident = format_ident!("_{}", first, span = float.span());
+            TokenTree::Ident(ident)
+          });
+          tokens.push({
+            let mut punct = Punct::new('.', Spacing::Alone);
+            punct.set_span(float.span());
+            TokenTree::Punct(punct)
+          });
+          tokens.push({
+            let mut literal = Literal::u32_unsuffixed(second.index);
+            literal.set_span(float.span());
+            TokenTree::Literal(literal)
+          });
+          begin_expr = false;
+          continue;
+        }
+      }
     }
+
+    let closes_turbofish = if input.peek(Token![<]) {
+      if turbofish > 0 || follows_path_sep(&tokens) {
+        turbofish += 1;
+      }
+      false
+    } else if turbofish > 0 && input.peek(Token![>]) && !follows_hyphen(&tokens) {
+      turbofish -= 1;
+      true
+    } else {
+      false
+    };
 
     begin_expr = input.peek(Token![break])
       || input.peek(Token![continue])
@@ -237,11 +287,12 @@ fn parse_token_expr(input: ParseStream, mut begin_expr: bool) -> Result<TokenStr
       || input.peek(Token![,])
       || input.peek(Token![/])
       || input.peek(Token![=])
-      || input.peek(Token![>])
+      || input.peek(Token![>]) && !closes_turbofish
       || input.peek(Token![<])
       || input.peek(Token![|])
       || input.peek(Token![%])
       || input.peek(Token![;])
+      || input.peek(Token![:])
       || input.peek(Token![*])
       || input.peek(Token![-]);
 
@@ -274,51 +325,22 @@ fn parse_token_expr(input: ParseStream, mut begin_expr: bool) -> Result<TokenStr
   Ok(TokenStream::from_iter(tokens))
 }
 
-/// Consume one member access after a leading `.` in expression position:
-/// `.ident` keeps the identifier as a local binding reference, `.0` becomes
-/// the `_0` binding, and a float literal such as `.0.0` is re-tokenized into
-/// `_0 . 0`. Returns `Ok(false)` without consuming anything when the tokens
-/// after the dot are not a member access this shorthand recognizes.
-#[allow(
-  clippy::single_call_fn,
-  reason = "member access after a dot is one self-contained re-tokenization decision (identifier, integer index, or float index pair); \
-            naming it keeps the token-expression scan loop at guard-clause depth"
-)]
-fn consume_member_access(input: ParseStream, tokens: &mut Vec<TokenTree>) -> Result<bool> {
-  if input.peek2(Ident) {
-    input.parse::<Token![.]>()?;
-    return Ok(true);
-  }
+fn follows_path_sep(tokens: &[TokenTree]) -> bool {
+  matches!(
+      tokens.last_chunk(),
+      Some([TokenTree::Punct(p), TokenTree::Punct(q)])
+          if p.spacing() == Spacing::Joint
+              && p.as_char() == ':'
+              && q.as_char() == ':',
+  )
+}
 
-  if input.peek2(LitInt) {
-    input.parse::<Token![.]>()?;
-    let int: Index = input.parse()?;
-    let ident = format_ident!("_{}", int.index, span = int.span);
-    tokens.push(TokenTree::Ident(ident));
-    return Ok(true);
-  }
-
-  if input.peek2(LitFloat) {
-    let ahead = input.fork();
-    ahead.parse::<Token![.]>()?;
-    let float: LitFloat = ahead.parse()?;
-    let repr = float.to_string();
-    let mut indices = repr.split('.').map(syn::parse_str::<Index>);
-    if let (Some(Ok(first)), Some(Ok(second)), None) = (indices.next(), indices.next(), indices.next()) {
-      input.advance_to(&ahead);
-      let ident = format_ident!("_{}", first, span = float.span());
-      tokens.push(TokenTree::Ident(ident));
-      let mut punct = Punct::new('.', Spacing::Alone);
-      punct.set_span(float.span());
-      tokens.push(TokenTree::Punct(punct));
-      let mut literal = Literal::u32_unsuffixed(second.index);
-      literal.set_span(float.span());
-      tokens.push(TokenTree::Literal(literal));
-      return Ok(true);
-    }
-  }
-
-  Ok(false)
+fn follows_hyphen(tokens: &[TokenTree]) -> bool {
+  matches!(
+      tokens.last(),
+      Some(TokenTree::Punct(p))
+          if p.spacing() == Spacing::Joint && p.as_char() == '-',
+  )
 }
 
 impl ToTokens for Display<'_> {
@@ -350,8 +372,8 @@ impl ToTokens for Display<'_> {
     tokens.extend(if self.bindings.is_empty() {
       write
     } else {
-      let locals = self.bindings.iter().map(|(local, _expression)| local);
-      let values = self.bindings.iter().map(|(_local, expression)| expression);
+      let locals = self.bindings.iter().map(|(local, _value)| local);
+      let values = self.bindings.iter().map(|(_local, value)| value);
       quote! {
           match (#(#values,)*) {
               (#(#locals,)*) => #write

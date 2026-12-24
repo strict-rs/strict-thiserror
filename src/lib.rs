@@ -76,7 +76,7 @@
 //!   # }
 //!   #
 //!   # #[derive(Debug)]
-//!   # struct Limits {
+//!   # pub struct Limits {
 //!   #     lo: usize,
 //!   #     hi: usize,
 //!   # }
@@ -92,6 +92,17 @@
 //!       )]
 //!       OutOfBounds { idx: usize, limits: Limits },
 //!   }
+//!   #
+//!   # fn main() -> Result<(), (String, String)> {
+//!   #     let case = Error::WrongCase("Example".into());
+//!   #     let bounds = Error::OutOfBounds { idx: 5, limits: Limits { lo: 1, hi: 4 } };
+//!   #     let messages = (case.to_string(), bounds.to_string());
+//!   #     match (messages.0.as_str(), messages.1.as_str()) {
+//!   #         ("first letter must be lowercase but was 'E'",
+//!   #          "invalid index 5, expected at least 1 and at most 4") => Ok(()),
+//!   #         _ => Err(messages),
+//!   #     }
+//!   # }
 //!   ```
 //!
 //! - A [`From`] impl is generated for each variant that contains a `#[from]` attribute.
@@ -155,7 +166,7 @@
 //!
 //! - The Error trait's [`provide()`] method is implemented to provide whichever field has a type
 //!   named `Backtrace`, if any, as a [`std::backtrace::Backtrace`]. Using `Backtrace` in errors
-//!   requires a nightly compiler with Rust version 1.73 or newer.
+//!   requires a nightly compiler with `error_generic_member_access`.
 //!
 //!   ```rust
 //!   # const IGNORE: &str = stringify! {
@@ -172,7 +183,7 @@
 //! - If a field is both a source (named `source`, or has `#[source]` or `#[from]` attribute) *and*
 //!   is marked `#[backtrace]`, then the Error trait's [`provide()`] method is forwarded to the
 //!   source's `provide` so that both layers of the error share the same backtrace. The
-//!   `#[backtrace]` attribute requires a nightly compiler with Rust version 1.73 or newer.
+//!   `#[backtrace]` attribute requires a nightly compiler with `error_generic_member_access`.
 //!
 //!   ```rust
 //!   # const IGNORE: &str = stringify! {
@@ -236,7 +247,7 @@
 //!       // Accessors for anything we do want to expose publicly.
 //!   }
 //!
-//!   // Private and free to change across minor version of the crate.
+//!   // Private and free to change across minor versions of the crate.
 //!   #[derive(Error, Debug)]
 //!   enum ErrorRepr {
 //!       # /*
@@ -253,7 +264,7 @@
 //! [`Display`]: std::fmt::Display
 
 #![no_std]
-#![doc(html_root_url = "https://docs.rs/thiserror/2.0.18")]
+#![doc(html_root_url = "https://docs.rs/thiserror/2.0.24")]
 #![allow(
   clippy::elidable_lifetime_names,
   clippy::module_name_repetitions,

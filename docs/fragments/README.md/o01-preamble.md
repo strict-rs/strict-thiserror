@@ -11,9 +11,11 @@ This library provides a convenient derive macro for the standard library's
 
 [`std::error::Error`]: https://doc.rust-lang.org/std/error/trait.Error.html
 
+This build requires Rust `1.100` or newer. Configure the `cargo-upgrade` registry before adding the dependency.
+
 ```toml
 [dependencies]
-thiserror = "2"
+thiserror = { version = "2.1.2", registry = "cargo-upgrade" }
 ```
 
 <br>

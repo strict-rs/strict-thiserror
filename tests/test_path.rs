@@ -5,8 +5,6 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use ref_cast::RefCast;
-use strict_test_support::TestFailure;
-use strict_test_support::ensure_eq;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -43,22 +41,18 @@ pub enum BothError {
   DebugDisplay(PathBuf),
 }
 
-fn ensure_renders<T: Display>(expected: &str, actual: T) -> Result<(), TestFailure> {
-  ensure_eq(
-    &actual.to_string(),
-    &expected.to_owned(),
-    "the derived Display output matches the expected rendering",
-  )
+fn assert<T: Display>(expected: &str, value: T) {
+  assert_eq!(expected, value.to_string());
 }
 
 #[test]
-fn test_display() -> Result<(), TestFailure> {
+fn test_display() {
   let path = Path::new("/thiserror");
   let file = path.to_owned();
-  ensure_renders("failed to read '/thiserror'", StructPathBuf {
+  assert("failed to read '/thiserror'", StructPathBuf {
     file,
-  })?;
+  });
   let file = path.to_owned();
-  ensure_renders("failed to read '/thiserror'", EnumPathBuf::Read(file))?;
-  ensure_renders("failed to read '/thiserror'", StructPath::ref_cast(path))
+  assert("failed to read '/thiserror'", EnumPathBuf::Read(file));
+  assert("failed to read '/thiserror'", StructPath::ref_cast(path));
 }
