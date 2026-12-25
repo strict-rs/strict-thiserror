@@ -4,12 +4,73 @@
 #[cfg(test)]
 mod tests {
   use core::fmt::Display;
+  use core::fmt::Formatter;
+  use core::fmt::Result as FormatResult;
   #[cfg(feature = "std")]
   use std::path::PathBuf;
 
   use strict_test_support::PredicateFailure;
   use strict_test_support::ensure_that;
   use thiserror::Error;
+
+  /// Keep method access after nested generic arguments and function return arrows.
+  #[derive(Debug, Error)]
+  #[error("{} {} {} {}", None::<i32>.is_some(), Vec::<Vec<u8>>::new().len(),
+    Option::<Box<dyn Fn(u8) -> u8>>::None.is_none(), *.left > *.right)]
+  struct GenericExpression {
+    /// Left side of the comparison after a turbofish.
+    left:  u8,
+    /// Right side of the comparison.
+    right: u8,
+  }
+
+  #[test]
+  fn nested_generic_arguments_preserve_method_calls_and_comparisons() -> Result<(), PredicateFailure<GenericExpression>> {
+    ensure_that(
+      GenericExpression {
+        left: 2, right: 1
+      },
+      "the closing angle bracket keeps method receivers and the comparison accepts field shorthand",
+      |error| error.to_string() == "false 0 true true",
+    )
+    .map(drop)
+  }
+
+  /// A struct literal uses field shorthand immediately after each colon.
+  struct Pair<'a> {
+    /// First borrowed member.
+    first:  &'a u8,
+    /// Second borrowed member.
+    second: &'a u8,
+  }
+
+  impl Display for Pair<'_> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FormatResult {
+      write!(formatter, "{}:{}", self.first, self.second)
+    }
+  }
+
+  /// Two independently resolved field references in one nested expression.
+  #[derive(Debug, Error)]
+  #[error("{}", Pair { first: .left, second: .right })]
+  struct PairError {
+    /// Original first value.
+    left:  u8,
+    /// Original second value.
+    right: u8,
+  }
+
+  #[test]
+  fn shorthand_in_struct_literal_borrows_the_correct_fields() -> Result<(), PredicateFailure<PairError>> {
+    ensure_that(
+      PairError {
+        left: 1, right: 2
+      },
+      "the expression preserves both field identities",
+      |error| error.to_string() == "1:2",
+    )
+    .map(drop)
+  }
 
   /// Native compiler diagnostics format their original control-flow inputs.
   #[derive(Debug, Error)]

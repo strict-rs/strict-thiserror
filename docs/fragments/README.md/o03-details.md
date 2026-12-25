@@ -79,8 +79,7 @@
 
 - The Error trait's `provide()` method is implemented to provide whichever field
   has a type named `Backtrace`, if any, as a `std::backtrace::Backtrace`. Using
-  `Backtrace` in errors requires a nightly compiler with Rust version 1.73 or
-  newer.
+  `Backtrace` in errors requires a nightly compiler with `error_generic_member_access`.
 
   ```rust
   use std::backtrace::Backtrace;
@@ -96,7 +95,7 @@
   attribute) *and* is marked `#[backtrace]`, then the Error trait's `provide()`
   method is forwarded to the source's `provide` so that both layers of the error
   share the same backtrace. The `#[backtrace]` attribute requires a nightly
-  compiler with Rust version 1.73 or newer.
+  compiler with `error_generic_member_access`.
 
 
   ```rust
@@ -151,7 +150,7 @@
       // Accessors for anything we do want to expose publicly.
   }
 
-  // Private and free to change across minor version of the crate.
+  // Private and free to change across minor versions of the crate.
   #[derive(Error, Debug)]
   enum ErrorRepr {
       ...

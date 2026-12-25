@@ -263,6 +263,7 @@ fn parse_error_attribute<'a>(attrs: &mut Attrs<'a>, attr: &'a Attribute) -> Resu
 /// Returns the native parsing failure for an invalid token or delimited expression.
 fn parse_token_expr(input: ParseStream<'_>, mut begin_expr: bool) -> Result<TokenStream> {
   let mut tokens = Vec::new();
+  let mut generic_depth = 0;
   while !input.is_empty() {
     if input.peek(token::Group) {
       let group: TokenTree = input.parse()?;
@@ -276,7 +277,7 @@ fn parse_token_expr(input: ParseStream<'_>, mut begin_expr: bool) -> Result<Toke
       continue;
     }
 
-    begin_expr = precedes_expression(input);
+    begin_expr = precedes_expression(input, &tokens, &mut generic_depth);
 
     let token: TokenTree = if input.peek(token::Paren) {
       let content;
@@ -308,11 +309,35 @@ fn parse_token_expr(input: ParseStream<'_>, mut begin_expr: bool) -> Result<Toke
 }
 
 /// Recognize a keyword or operator after which a leading `.` starts field shorthand.
+/// The closing `>` of a turbofish permits method access. Neither a comparison nor
+/// the arrow in a function's return type closes a generic argument list.
 #[allow(
   clippy::single_call_fn,
   reason = "the keywords and operators that open an expression are one grammar decision, separate from scanning and rebuilding tokens"
 )]
-fn precedes_expression(input: ParseStream<'_>) -> bool {
+fn precedes_expression(input: ParseStream<'_>, tokens: &[TokenTree], generic_depth: &mut usize) -> bool {
+  if input.peek(Token![<]) {
+    if *generic_depth != 0
+      || matches!(
+        tokens.last_chunk(),
+        Some(&[TokenTree::Punct(ref first), TokenTree::Punct(ref second)])
+          if first.spacing() == Spacing::Joint && first.as_char() == ':' && second.as_char() == ':'
+      )
+    {
+      *generic_depth = generic_depth.saturating_add(1);
+    }
+    return true;
+  }
+  if input.peek(Token![>]) {
+    let return_arrow = tokens
+      .last()
+      .is_some_and(|token| matches!(*token, TokenTree::Punct(ref hyphen) if hyphen.spacing() == Spacing::Joint && hyphen.as_char() == '-'));
+    if *generic_depth == 0 || return_arrow {
+      return true;
+    }
+    *generic_depth = generic_depth.saturating_sub(1);
+    return false;
+  }
   input.peek(Token![break])
     || input.peek(Token![continue])
     || input.peek(Token![if])
@@ -328,11 +353,10 @@ fn precedes_expression(input: ParseStream<'_>) -> bool {
     || input.peek(Token![,])
     || input.peek(Token![/])
     || input.peek(Token![=])
-    || input.peek(Token![>])
-    || input.peek(Token![<])
     || input.peek(Token![|])
     || input.peek(Token![%])
     || input.peek(Token![;])
+    || input.peek(Token![:])
     || input.peek(Token![*])
     || input.peek(Token![-])
 }

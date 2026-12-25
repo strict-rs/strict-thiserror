@@ -80,6 +80,26 @@ mod tests {
     ensure_renders("tuple error: 0", Error(0)).map(drop)
   }
 
+  /// Whitespace after an argument or format specifier must preserve the inferred trait.
+  #[test]
+  fn test_whitespace_in_spec() -> Result<(), impl StdError> {
+    #[derive(Error, Debug)]
+    enum Error<T> {
+      #[error("[{0 }] [{0 :? }]")]
+      Tuple(T),
+      #[error("[{field }] [{field:x }]")]
+      Named { field: T },
+    }
+
+    ensure_renderings(vec![
+      ("[0] [0]", Error::Tuple(0)),
+      ("[26] [1a]", Error::Named {
+        field: 26
+      }),
+    ])
+    .map(drop)
+  }
+
   #[test]
   fn test_unit() -> Result<(), impl StdError> {
     #[derive(Error, Debug)]

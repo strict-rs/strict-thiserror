@@ -1,11 +1,11 @@
 [package]
 name = "thiserror-impl"
-publish = ["strict"]
+publish = ["cargo-strict"]
 version.workspace = true
 authors.workspace = true
 description = "Implementation detail of the `thiserror` crate"
 edition = { workspace = true }
-readme.workspace = true
+readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
 license.workspace = true

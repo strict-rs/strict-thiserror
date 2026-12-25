@@ -3,7 +3,6 @@ use quote::quote;
 use syn::DeriveInput;
 
 use super::expand::call_site_ident;
-use crate::Private;
 
 /// Emit the original diagnostic and fallible trait stubs to minimize cascading errors.
 #[allow(
@@ -21,7 +20,7 @@ pub(super) fn expand(input: &DeriveInput, error: &syn::Error) -> TokenStream {
       #diagnostic
 
       #[automatically_derived]
-      impl #impl_generics ::thiserror::#Private::Error for #ty #ty_generics
+      impl #impl_generics ::thiserror::__private::Error for #ty #ty_generics
       where
           // Work around trivial bounds being unstable.
           // https://github.com/rust-lang/rust/issues/48214

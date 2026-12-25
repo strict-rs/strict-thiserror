@@ -3,20 +3,18 @@
 derive(Error)
 =============
 
-[<img alt="github" src="https://img.shields.io/badge/github-dtolnay/thiserror-8da0cb?style=for-the-badge&labelColor=555555&logo=github" height="20">](https://github.com/dtolnay/thiserror)
-[<img alt="crates.io" src="https://img.shields.io/crates/v/thiserror.svg?style=for-the-badge&color=fc8d62&logo=rust" height="20">](https://crates.io/crates/thiserror)
-[<img alt="docs.rs" src="https://img.shields.io/badge/docs.rs-thiserror-66c2a5?style=for-the-badge&labelColor=555555&logo=docs.rs" height="20">](https://docs.rs/thiserror)
-[<img alt="build status" src="https://img.shields.io/github/actions/workflow/status/dtolnay/thiserror/ci.yml?branch=master&style=for-the-badge" height="20">](https://github.com/dtolnay/thiserror/actions?query=branch%3Amaster)
-
-This library provides a convenient derive macro for the standard library's
-[`std::error::Error`] trait.
+The [Strict fork of thiserror](https://github.com/strict-rs/strict-thiserror) derives the standard library's [`std::error::Error`] trait for structs and enums.
 
 [`std::error::Error`]: https://doc.rust-lang.org/std/error/trait.Error.html
 
+Use Rust `1.100` or newer. Configure `cargo-strict` for the runtime and derive, and `cargo-upgrade` for the token and syntax libraries.
+
 ```toml
 [dependencies]
-thiserror = "2"
+thiserror = { version = "2.1.2", registry = "cargo-strict" }
 ```
+
+Import `thiserror::Error`. The runtime selects the derive using `~2.1.2`, which admits compatible patches on the `2.1` line. The hidden `__private` module supplies the helpers used by generated code. Application code needs only the public derive and the standard error traits.
 
 <br>
 
@@ -124,8 +122,7 @@ pub enum DataStoreError {
 
 - The Error trait's `provide()` method is implemented to provide whichever field
   has a type named `Backtrace`, if any, as a `std::backtrace::Backtrace`. Using
-  `Backtrace` in errors requires a nightly compiler with Rust version 1.73 or
-  newer.
+  `Backtrace` in errors requires a nightly compiler with `error_generic_member_access`.
 
   ```rust
   use std::backtrace::Backtrace;
@@ -141,7 +138,7 @@ pub enum DataStoreError {
   attribute) *and* is marked `#[backtrace]`, then the Error trait's `provide()`
   method is forwarded to the source's `provide` so that both layers of the error
   share the same backtrace. The `#[backtrace]` attribute requires a nightly
-  compiler with Rust version 1.73 or newer.
+  compiler with `error_generic_member_access`.
 
 
   ```rust
@@ -196,7 +193,7 @@ pub enum DataStoreError {
       // Accessors for anything we do want to expose publicly.
   }
 
-  // Private and free to change across minor version of the crate.
+  // Private and free to change across minor versions of the crate.
   #[derive(Error, Debug)]
   enum ErrorRepr {
       ...

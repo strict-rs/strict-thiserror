@@ -8,6 +8,8 @@ The local `stask` is the consumer-compiled repository-specific extension seam be
 
 ## Role of This Crate
 
+- Keep `stask` private and independent of the product workspace. Select `stask/Cargo.toml` in the Cargo alias. The runner owns its own lockfile, strict lints, and Clippy configuration at every adoption stage.
+- Use a published `template-stask` for the empty registry. Keep dependencies used only by tests under `[dev-dependencies]`. Preserve typed registration errors and repository-specific commands when updating the runner.
 - `src/main.rs` is a thin process entrypoint into the guarded extension runner.
 - `src/lib.rs` exposes the repository's local extension composition.
 - `src/extensions.rs` registers only commands unique to this repository beneath the single `x` surface.

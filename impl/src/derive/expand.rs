@@ -25,7 +25,6 @@ use super::prop::FieldContainer as _;
 use super::unraw::IdentUnraw;
 use super::unraw::MemberUnraw;
 use super::valid::Validate as _;
-use crate::Private;
 
 /// Parse and validate the complete declaration before generating any trait implementation.
 ///
@@ -88,8 +87,8 @@ fn impl_enum(input: &Enum<'_>) -> Result<TokenStream> {
       .map(|variant| enum_source_arm(variant, &mut bounds))
       .collect::<Result<Vec<_>>>()?;
     Some(quote! {
-      fn source(&self) -> ::core::option::Option<&(dyn ::thiserror::#Private::Error + 'static)> {
-        use ::thiserror::#Private::AsDynError as _;
+      fn source(&self) -> ::core::option::Option<&(dyn ::thiserror::__private::Error + 'static)> {
+        use ::thiserror::__private::AsDynError as _;
         match self { #(#arms)* }
       }
     })
@@ -128,9 +127,9 @@ fn impl_enum(input: &Enum<'_>) -> Result<TokenStream> {
 fn source_bound(field: &Field<'_>, bounds: &mut InferredBounds, transparent: bool) -> Result<()> {
   if field.needs_inferred_bounds {
     let (ty, bound) = if transparent {
-      (field.ty, quote!(::thiserror::#Private::Error))
+      (field.ty, quote!(::thiserror::__private::Error))
     } else {
-      (unoptional_type(field.ty), quote!(::thiserror::#Private::Error + 'static))
+      (unoptional_type(field.ty), quote!(::thiserror::__private::Error + 'static))
     };
     bounds.insert(ty, bound)?;
   }
@@ -154,7 +153,7 @@ fn struct_source(input: &Struct<'_>, bounds: &mut InferredBounds) -> Result<Opti
     source_bound(field, bounds, true)?;
     let member = &field.member;
     quote_spanned! {transparent.span=>
-      ::thiserror::#Private::Error::source(self.#member.as_dyn_error())
+      ::thiserror::__private::Error::source(self.#member.as_dyn_error())
     }
   } else if let Some(field) = input.source_field() {
     source_bound(field, bounds, false)?;
@@ -166,8 +165,8 @@ fn struct_source(input: &Struct<'_>, bounds: &mut InferredBounds) -> Result<Opti
     return Ok(None);
   };
   Ok(Some(quote! {
-    fn source(&self) -> ::core::option::Option<&(dyn ::thiserror::#Private::Error + 'static)> {
-      use ::thiserror::#Private::AsDynError as _;
+    fn source(&self) -> ::core::option::Option<&(dyn ::thiserror::__private::Error + 'static)> {
+      use ::thiserror::__private::AsDynError as _;
       #body
     }
   }))
@@ -191,7 +190,7 @@ fn enum_source_arm(variant: &Variant<'_>, bounds: &mut InferredBounds) -> Result
     source_bound(field, bounds, true)?;
     let member = &field.member;
     let variable = quote!(transparent);
-    let body = quote_spanned!(transparent.span=> ::thiserror::#Private::Error::source(#variable.as_dyn_error()));
+    let body = quote_spanned!(transparent.span=> ::thiserror::__private::Error::source(#variable.as_dyn_error()));
     Ok(quote!(Self::#name { #member: #variable } => #body,))
   } else if let Some(field) = variant.source_field() {
     source_bound(field, bounds, false)?;
@@ -217,11 +216,11 @@ fn struct_provide(input: &Struct<'_>) -> Option<TokenStream> {
   let own_body = if type_is_option(field.ty) {
     quote! {
       if let ::core::option::Option::Some(backtrace) = &self.#backtrace {
-        request.provide_ref::<::thiserror::#Private::Backtrace>(backtrace);
+        request.provide_ref::<::thiserror::__private::Backtrace>(backtrace);
       }
     }
   } else {
-    quote!(request.provide_ref::<::thiserror::#Private::Backtrace>(&self.#backtrace);)
+    quote!(request.provide_ref::<::thiserror::__private::Backtrace>(&self.#backtrace);)
   };
   let body = input.source_field().map_or_else(
     || own_body.clone(),
@@ -230,7 +229,7 @@ fn struct_provide(input: &Struct<'_>) -> Option<TokenStream> {
       let source_body = source_provide_body(source, &quote!(self.#source_member), source_member.span(), &request);
       let independent = (source_member != backtrace).then_some(&own_body);
       quote! {
-        use ::thiserror::#Private::ThiserrorProvide as _;
+        use ::thiserror::__private::ThiserrorProvide as _;
         #source_body #independent
       }
     },
@@ -258,7 +257,7 @@ fn enum_provide_arm(variant: &Variant<'_>) -> TokenStream {
       let own_body = backtrace_provide_body(backtrace_field, &request);
       quote! {
         Self::#name { #backtrace: backtrace, #source: source, .. } => {
-          use ::thiserror::#Private::ThiserrorProvide as _;
+          use ::thiserror::__private::ThiserrorProvide as _;
           #source_body #own_body
         }
       }
@@ -268,7 +267,7 @@ fn enum_provide_arm(variant: &Variant<'_>) -> TokenStream {
       let body = source_provide_body(source_field, &quote!(source), member.span(), &request);
       quote! {
         Self::#name { #member: source, .. } => {
-          use ::thiserror::#Private::ThiserrorProvide as _;
+          use ::thiserror::__private::ThiserrorProvide as _;
           #body
         }
       }
@@ -458,7 +457,7 @@ fn error_impl(
   let clause = bounds.augment_where_clause(generics);
   Ok(quote! {
     #[automatically_derived]
-    impl #parameters ::thiserror::#Private::Error for #ty #arguments #clause {
+    impl #parameters ::thiserror::__private::Error for #ty #arguments #clause {
       #source #provide
     }
   })
@@ -522,7 +521,11 @@ fn field_binding(field: &Field<'_>) -> Ident {
 
 /// Import the display-view contract only when shorthand actually uses it.
 fn use_as_display(required: bool) -> Option<TokenStream> {
-  required.then(|| quote!(use ::thiserror::#Private::AsDisplay as _;))
+  required.then(|| {
+    quote!(
+      use ::thiserror::__private::AsDisplay as _;
+    )
+  })
 }
 
 /// Forward a request to a concrete source, borrowing optional sources only when present.
@@ -547,11 +550,11 @@ fn backtrace_provide_body(field: &Field<'_>, request: &TokenStream) -> TokenStre
   if type_is_option(field.ty) {
     quote! {
       if let ::core::option::Option::Some(backtrace) = backtrace {
-        #request.provide_ref::<::thiserror::#Private::Backtrace>(backtrace);
+        #request.provide_ref::<::thiserror::__private::Backtrace>(backtrace);
       }
     }
   } else {
-    quote!(#request.provide_ref::<::thiserror::#Private::Backtrace>(backtrace);)
+    quote!(#request.provide_ref::<::thiserror::__private::Backtrace>(backtrace);)
   }
 }
 
@@ -572,9 +575,9 @@ fn from_initializer(field: &Field<'_>, backtrace: Option<&Field<'_>>, source: &I
   let backtrace_initializer = backtrace.map(|backtrace_field| {
     let trace_member = &backtrace_field.member;
     if type_is_option(backtrace_field.ty) {
-      quote!(#trace_member: ::core::option::Option::Some(::thiserror::#Private::Backtrace::capture()),)
+      quote!(#trace_member: ::core::option::Option::Some(::thiserror::__private::Backtrace::capture()),)
     } else {
-      quote!(#trace_member: ::core::convert::From::from(::thiserror::#Private::Backtrace::capture()),)
+      quote!(#trace_member: ::core::convert::From::from(::thiserror::__private::Backtrace::capture()),)
     }
   });
   quote!({ #source_initializer, #backtrace_initializer })
@@ -627,7 +630,6 @@ mod tests {
   use syn::visit::visit_expr_struct;
 
   use super::try_expand;
-  use crate::Private;
 
   /// Original fixture and complete native declaration, expansion, and expected conversion syntax.
   type ConversionSyntax = (String, syn::Result<DeriveInput>, syn::Result<File>, syn::Result<ExprStruct>);
@@ -777,11 +779,17 @@ mod tests {
       ),
       (
         "struct Example { #[from] source: Cause, backtrace: ::std::backtrace::Backtrace }",
-        quote!(Example { source, backtrace: ::core::convert::From::from(::thiserror::#Private::Backtrace::capture()) }),
+        quote!(Example {
+          source,
+          backtrace: ::core::convert::From::from(::thiserror::__private::Backtrace::capture())
+        }),
       ),
       (
         "struct Example { #[from] source: Cause, #[backtrace] trace: Option<::std::backtrace::Backtrace> }",
-        quote!(Example { source, trace: ::core::option::Option::Some(::thiserror::#Private::Backtrace::capture()) }),
+        quote!(Example {
+          source,
+          trace: ::core::option::Option::Some(::thiserror::__private::Backtrace::capture())
+        }),
       ),
     ])
     .map(drop)

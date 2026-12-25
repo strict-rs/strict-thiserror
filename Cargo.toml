@@ -1,17 +1,17 @@
 [package]
 name = "thiserror"
-publish = ["strict"]
-include = ["src/**", "build.rs", "build/**", "build_test.rs", "tests/**", "README.md", "LICENSE-*"]
+publish = ["cargo-strict"]
+include = ["/src/**", "/build.rs", "/build/**", "/build_test.rs", "/tests/**", "/README.md", "/LICENSE-*"]
 autotests = false
 version.workspace = true
 authors.workspace = true
 categories.workspace = true
 description = "derive(Error)"
-documentation = "https://docs.rs/thiserror"
 edition = { workspace = true }
 keywords.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
 rust-version = { workspace = true }
 
 [features]
@@ -46,6 +46,9 @@ trybuild = { workspace = true, features = ["diff"] }
 [[test]]
 name = "test_backtrace"
 required-features = ["std"]
+
+[[test]]
+name = "test_compatibility"
 
 [[test]]
 name = "test_option"
@@ -114,15 +117,15 @@ rustdoc-args = [
 
 [workspace]
 members = ["./", "impl", "tests/no-std"]
+exclude = ["stask"]
 resolver = "3"
 
 # ─── Default metadata inherited by every member crate ───────────────────────
 [workspace.package]
-version      = "2.1.0"
+version      = "2.1.2"
 edition = "2024"
 rust-version = "1.100"
 license      = "MIT OR Apache-2.0"
-license-file = "LICENSE-MIT or LICENSE-APACHE"
 publish      = false
 authors      = ["David Tolnay <dtolnay@gmail.com>", "Takumi Shimada <hello@takumi.earth>"]
 repository   = "https://github.com/strict-rs/strict-thiserror"
@@ -132,23 +135,24 @@ categories   = ["rust-patterns", "no-std"]
 
 # ─── Shared dependencies (populate here; members refer via `.workspace = true`) ─
 [workspace.dependencies]
-thiserror-impl = { version = "=2.1.0", path = "impl", registry = "strict" }
-thiserror = { version = "2.1.0", default-features = false, path = ".", registry = "strict" }
+# Only derive patches in this minor line may target the runtime's hidden helpers.
+thiserror-impl = { version = "~2.1.2", path = "impl", registry = "cargo-strict" }
+thiserror = { version = "2.1.2", default-features = false, path = ".", registry = "cargo-strict" }
 # Test-only interoperability dependency; no production package inherits it.
 anyhow = { version = "1.0.105", default-features = false }
 ref-cast = "1.0.27"
 rustversion = "1.0.23"
-quote = "1.0.47"
+quote = { version = "1.0.50", registry = "cargo-upgrade" }
 
 # Tests use the core assertion vocabulary, without optional standard or snapshot helpers.
-strict-test-support = { version = "0.2.0", default-features = false, registry = "strict" }
+strict-test-support = { version = "0.5.3", default-features = false, registry = "cargo-strict" }
 
 # The derive implementation selects the syntax capabilities it consumes.
-syn = { version = "3", default-features = false, features = ["extra-traits", "full", "visit"] }
-proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+syn = { version = "3.0.13", registry = "cargo-upgrade", default-features = false, features = ["extra-traits", "full", "visit"] }
+proc-macro2 = { version = "1.0.111", registry = "cargo-upgrade", features = ["span-locations"] }
 
 # Compile-diagnostic tests exercise the strict runner's typed result API.
-trybuild = { version = "1.0.128", registry = "strict" }
+trybuild = { version = "1.0.130", registry = "cargo-strict" }
 
 # ─── Release profile: small, fast, abort-on-panic ──────────────────────────
 [profile.release]
@@ -179,11 +183,17 @@ overflow-checks  = true
 debug            = true
 
 [patch.crates-io]
-proc-macro2 = { version = "=1.0.108", registry = "strict" }
-quote = { version = "=1.0.48", registry = "strict" }
-syn = { version = "=3.0.11", registry = "strict" }
-thiserror = { version = "2.1.0", path = "." }
-thiserror-impl = { version = "2.1.0", path = "impl" }
+proc-macro2 = { version = "1.0.111", registry = "cargo-upgrade" }
+quote = { version = "1.0.50", registry = "cargo-upgrade" }
+syn = { version = "3.0.13", registry = "cargo-upgrade" }
+thiserror = { version = "2.1.2", path = "." }
+thiserror-impl = { version = "2.1.2", path = "impl" }
+
+[patch.cargo-strict]
+thiserror = { path = "." }
+
+[patch.cargo-upgrade]
+thiserror = { path = "." }
 
 # ─── cargo-machete integration ─────────────────────────────────────────────
 [workspace.metadata.cargo-machete]

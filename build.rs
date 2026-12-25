@@ -1,4 +1,4 @@
-//! Probe nightly generic member access and generate the derive's versioned runtime module.
+//! Probe nightly generic member access and emit Cargo configuration directives.
 
 use std::env;
 use std::ffi::OsStr;
@@ -14,21 +14,6 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::process::ExitStatus;
 use std::process::Stdio;
-
-/// Versioned runtime exports referenced by macro expansions from this package release.
-const PRIVATE: &str = "\
-#[doc(hidden)]
-pub mod __private$$ {
-    #[doc(hidden)]
-    pub use crate::private::{AsDisplay, AsDynError, Error, Var};
-    #[cfg(feature = \"std\")]
-    #[doc(hidden)]
-    pub use crate::private::Backtrace;
-    #[cfg(error_generic_member_access)]
-    #[doc(hidden)]
-    pub use crate::private::ThiserrorProvide;
-}
-";
 
 /// Failure modes that abort this build script.
 ///
@@ -79,18 +64,6 @@ enum BuildScriptError {
     /// The underlying write error.
     source: io::Error,
   },
-  /// Cargo's package version was absent or was not valid Unicode.
-  PackageVersion {
-    /// Original Cargo environment failure.
-    source: env::VarError,
-  },
-  /// The versioned runtime module could not be generated.
-  GeneratePrivateModule {
-    /// Destination of the generated module.
-    path:   PathBuf,
-    /// Original filesystem failure.
-    source: io::Error,
-  },
 }
 
 // The process termination path renders `Err` values from `main` with `Debug`,
@@ -139,23 +112,14 @@ impl fmt::Debug for BuildScriptError {
       Self::EmitDirective {
         ref source,
       } => write!(formatter, "Failed to write a cargo directive to stdout: {source}"),
-      Self::PackageVersion {
-        ref source,
-      } => write!(formatter, "Invalid Cargo package version: {source}"),
-      Self::GeneratePrivateModule {
-        ref path,
-        ref source,
-      } => {
-        write!(formatter, "Failed to generate {}: {source}", path.display())
-      }
     }
   }
 }
 
-/// Emit Cargo's supported configuration and the release-specific macro runtime contract.
+/// Emit the configuration supported by the selected compiler.
 ///
 /// # Errors
-/// Returns the original Cargo environment, generated-file, probe cleanup, or output failure.
+/// Returns the original environment, compiler probe, cleanup, or output failure.
 #[allow(
   clippy::single_call_fn,
   reason = "Cargo requires this standalone process entrypoint to adapt its environment and stdout to the complete generator"
@@ -164,32 +128,19 @@ fn main() -> Result<(), BuildScriptError> {
   generate(&|key: &str| env::var_os(key), &mut io::stdout().lock())
 }
 
-/// Generate the runtime module and Cargo directives from one environment reader and writer.
+/// Emit Cargo directives using the compiler and wrappers from Cargo's environment.
 ///
 /// # Errors
 /// Returns native environment, filesystem, process, cleanup, or directive-write failures.
 #[allow(
   clippy::single_call_fn,
-  reason = "the complete generator owns the ordered module, capability, cleanup, and Cargo directive workflow"
+  reason = "the configuration workflow orders capability detection and Cargo directive emission"
 )]
 fn generate(environment: &impl Fn(&str) -> Option<OsString>, output: &mut impl Write) -> Result<(), BuildScriptError> {
   emit(output, "cargo:rerun-if-changed=build/probe.rs")?;
 
   emit(output, "cargo:rustc-check-cfg=cfg(error_generic_member_access)")?;
   emit(output, "cargo:rustc-check-cfg=cfg(thiserror_nightly_testing)")?;
-  let out_dir = PathBuf::from(cargo_env_var(environment, "OUT_DIR")?);
-  let patch_version = environment("CARGO_PKG_VERSION_PATCH")
-    .ok_or(env::VarError::NotPresent)
-    .and_then(|package_version| package_version.into_string().map_err(env::VarError::NotUnicode))
-    .map_err(|source| BuildScriptError::PackageVersion {
-      source,
-    })?;
-  let module = PRIVATE.replace("$$", &patch_version);
-  let path = out_dir.join("private.rs");
-  fs::write(&path, module).map_err(|source| BuildScriptError::GeneratePrivateModule {
-    path,
-    source,
-  })?;
 
   let (error_generic_member_access, consider_rustc_bootstrap) =
     member_access_support(environment("RUSTC_BOOTSTRAP").as_deref(), |setting| {
@@ -404,12 +355,12 @@ mod tests {
   const BASE_DIRECTIVES: &[u8] = b"cargo:rerun-if-changed=build/probe.rs\ncargo:rustc-check-cfg=cfg(error_generic_member_access)\ncargo:rustc-check-cfg=cfg(thiserror_nightly_testing)\n";
   /// Native environment fixture preserving Unicode and non-Unicode values.
   type Environment = BTreeMap<&'static str, OsString>;
-  /// Generated module observation retains its fixture, directives, completion, and metadata.
-  type Generation = (TempDir, Vec<u8>, Result<(), BuildScriptError>, io::Result<fs::Metadata>);
+  /// Compiler configuration retains its fixture, directives, and completion.
+  type Generation = (TempDir, Vec<u8>, Result<(), BuildScriptError>);
   /// Probe observation retains its fixture, completion, and cleanup metadata.
   type Probe = (TempDir, Result<bool, BuildScriptError>, io::Result<fs::Metadata>);
-  /// Entrypoint observation retains the native request, output, and generated module metadata.
-  type Entrypoint = (TempDir, Command, io::Result<Output>, io::Result<fs::Metadata>);
+  /// Entrypoint observation retains the request and native child output.
+  type Entrypoint = (Command, io::Result<Output>);
   /// Native compiler output and complete probe finalization result.
   type Completion = (Output, Result<bool, BuildScriptError>);
   /// Original native errors, their rendered diagnostics, and required operation contexts.
@@ -438,7 +389,7 @@ mod tests {
     /// Original fixture failure.
     #[error(transparent)]
     Fixture(#[from] TestFailure),
-    /// Complete generated-module observation.
+    /// Complete configuration and compiler probe observation.
     #[error(transparent)]
     Generation(Box<PredicateFailure<Generation>>),
     /// Complete compiler and cleanup observation.
@@ -462,17 +413,8 @@ mod tests {
   fn environment_for(fixture: &TempDir) -> Environment {
     BTreeMap::from([
       ("OUT_DIR", fixture.path().as_os_str().to_owned()),
-      ("CARGO_PKG_VERSION_PATCH", OsString::from("7")),
       ("RUSTC", OsString::from("rustc")),
     ])
-  }
-
-  /// Observe actual generation while retaining every native input/output resource.
-  fn generated(fixture: TempDir, environment: &Environment) -> Generation {
-    let mut directives = Vec::new();
-    let completion = generate(&|key| environment.get(key).cloned(), &mut directives);
-    let metadata = fs::metadata(fixture.child("private.rs"));
-    (fixture, directives, completion, metadata)
   }
 
   /// Observe generation in its own fixture after replacing or removing one ordinary Cargo input.
@@ -484,10 +426,12 @@ mod tests {
     let mut inputs = environment_for(&fixture);
     drop(inputs.remove(key));
     inputs.extend(setting.map(|changed| (key, changed)));
-    Ok(generated(fixture, &inputs))
+    let mut directives = Vec::new();
+    let completion = generate(&|name| inputs.get(name).cloned(), &mut directives);
+    Ok((fixture, directives, completion))
   }
 
-  /// Accepted generation writes its module, leaves no probe, and emits the expected directives.
+  /// A successful probe leaves no output directory and emits the expected directives.
   ///
   /// # Errors
   /// Returns the complete generation observation when any accepted outcome differs.
@@ -497,33 +441,7 @@ mod tests {
     expected: impl FnOnce(&[u8]) -> bool,
   ) -> Result<Generation, BuildTestFailure> {
     ensure_that(observed, context, |subject| {
-      (
-        subject.2.is_ok(),
-        subject.3.as_ref().is_ok_and(fs::Metadata::is_file),
-        expected(&subject.1),
-        subject.0.child("probe").exists(),
-      ) == (true, true, true, false)
-    })
-    .map_err(Box::new)
-    .map_err(BuildTestFailure::Generation)
-  }
-
-  /// Rejected generation retains its native failure, emits only fixed directives, and writes no
-  /// module.
-  ///
-  /// # Errors
-  /// Returns the complete generation observation when any rejected outcome differs.
-  fn ensure_rejected(
-    observed: Generation,
-    context: &'static str,
-    retained: impl FnOnce(&TempDir, &BuildScriptError) -> bool,
-  ) -> Result<Generation, BuildTestFailure> {
-    ensure_that(observed, context, |subject| {
-      (
-        subject.2.as_ref().is_err_and(|failure| retained(&subject.0, failure)),
-        subject.1.as_slice(),
-        subject.3.is_err(),
-      ) == (true, BASE_DIRECTIVES, true)
+      (subject.2.is_ok(), expected(&subject.1), subject.0.child("probe").exists()) == (true, true, false)
     })
     .map_err(Box::new)
     .map_err(BuildTestFailure::Generation)
@@ -600,19 +518,19 @@ mod tests {
     .map(drop)
   }
 
-  /// Rust bootstrap skips unstable probing but still generates the required runtime module.
+  /// Rust bootstrap skips unstable probing and watches for changes to the bootstrap setting.
   #[test]
   fn generation_preserves_the_bootstrap_stage_boundary() -> Result<(), BuildTestFailure> {
     let observed = generated_with("thiserror-build-stage", "RUSTC_STAGE", Some(OsString::from("1")))?;
     ensure_accepted(
       observed,
-      "bootstrap generation creates the runtime module and watches future bootstrap changes",
+      "bootstrap skips the compiler and watches future bootstrap changes",
       |directives| directives == [BASE_DIRECTIVES, b"cargo:rerun-if-env-changed=RUSTC_BOOTSTRAP\n"].concat(),
     )
     .map(drop)
   }
 
-  /// A native supported compiler generates both the module and its capability directive.
+  /// A supported compiler enables generic member access.
   #[test]
   fn generation_enables_a_supported_compiler() -> Result<(), BuildTestFailure> {
     let observed = generated_with("thiserror-build-supported", "RUSTC_BOOTSTRAP", Some(OsString::from("1")))?;
@@ -629,61 +547,17 @@ mod tests {
     .map(drop)
   }
 
-  /// Invalid Cargo inputs fail at their original typed boundary, after the fixed directives.
-  #[test]
-  fn generation_retains_missing_cargo_inputs() -> Result<(), BuildTestFailure> {
-    let observed = generated_with("thiserror-build-missing", "CARGO_PKG_VERSION_PATCH", None)?;
-    ensure_rejected(
-      observed,
-      "a missing package version retains its native environment error and no generated file",
-      |_fixture, failure| {
-        matches!(*failure, BuildScriptError::PackageVersion {
-          source: env::VarError::NotPresent,
-        })
-      },
-    )
-    .map(drop)
-  }
-
-  /// Missing Cargo output authority is rejected before a module is written.
+  /// A compiler probe needs its output directory after emitting the fixed directives.
   #[test]
   fn generation_requires_a_cargo_output_directory() -> Result<(), BuildTestFailure> {
     let observed = generated_with("thiserror-build-no-output", "OUT_DIR", None)?;
-    ensure_rejected(
+    ensure_that(
       observed,
-      "missing output authority preserves its exact key and earlier directives",
-      |_fixture, failure| matches!(failure, BuildScriptError::MissingEnvVar { key } if key == "OUT_DIR"),
+      "missing output directory preserves its key and earlier directives",
+      |subject| matches!(&subject.2, Err(BuildScriptError::MissingEnvVar { key }) if key == "OUT_DIR") && subject.1 == BASE_DIRECTIVES,
     )
-    .map(drop)
-  }
-
-  /// An occupied parent retains the original module destination and filesystem error.
-  #[test]
-  fn generation_preserves_module_write_failure() -> Result<(), BuildTestFailure> {
-    let fixture = TempDir::new("thiserror-build-module-failure")?;
-    let occupied = fixture.child("occupied");
-    fs::write(&occupied, "occupied").map_err(TestFailure::from)?;
-    let mut inputs = environment_for(&fixture);
-    inputs.extend([("OUT_DIR", occupied.into_os_string())]);
-    ensure_rejected(generated(fixture, &inputs), "module write failure retains its destination and native filesystem failure", |allocated, failure| {
-      matches!(failure, BuildScriptError::GeneratePrivateModule { path, source } if (path.as_path(), source.kind()) == (allocated.child("occupied").join("private.rs").as_path(), ErrorKind::NotADirectory))
-    })
-    .map(drop)
-  }
-
-  /// Non-Unicode package versions retain their original native environment payload.
-  #[cfg(unix)]
-  #[test]
-  fn generation_preserves_non_unicode_package_version() -> Result<(), BuildTestFailure> {
-    use std::os::unix::ffi::OsStringExt as _;
-    let observed = generated_with(
-      "thiserror-build-non-unicode",
-      "CARGO_PKG_VERSION_PATCH",
-      Some(OsString::from_vec(vec![0xFF])),
-    )?;
-    ensure_rejected(observed, "non-Unicode version rejection retains the native input bytes", |_fixture, failure| {
-      matches!(failure, BuildScriptError::PackageVersion { source: env::VarError::NotUnicode(original) } if original.as_encoded_bytes() == [0xFF])
-    })
+    .map_err(Box::new)
+    .map_err(BuildTestFailure::Generation)
     .map(drop)
   }
 
@@ -895,19 +769,6 @@ mod tests {
         },
         vec!["cargo directive", "output rejected"],
       ),
-      (
-        BuildScriptError::PackageVersion {
-          source: env::VarError::NotPresent,
-        },
-        vec!["Cargo package version"],
-      ),
-      (
-        BuildScriptError::GeneratePrivateModule {
-          path:   PathBuf::from("private.rs"),
-          source: io::Error::new(ErrorKind::PermissionDenied, "module denied"),
-        },
-        vec!["private.rs", "module denied"],
-      ),
     ];
     let observed = cases
       .into_iter()
@@ -937,33 +798,25 @@ mod tests {
   /// The build script's process entrypoint executes in a child with its own Cargo environment.
   #[test]
   fn entrypoint_consumes_cargo_inputs() -> Result<(), BuildTestFailure> {
-    let fixture = TempDir::new("thiserror-build-entrypoint")?;
     let executable = env::current_exe().map_err(TestFailure::from)?;
     let mut request = Command::new(executable);
     let completion = request
       .args(["--ignored", "--exact", "build::tests::entrypoint_fixture", "--nocapture"])
-      .env("OUT_DIR", fixture.path())
-      .env("CARGO_PKG_VERSION_PATCH", "7")
+      .env_remove("OUT_DIR")
       .env("RUSTC_STAGE", "1")
       .env_remove("RUSTC_BOOTSTRAP")
       .output();
-    let metadata = fs::metadata(fixture.child("private.rs"));
     ensure_that(
-      (fixture, request, completion, metadata),
-      "the actual process entrypoint generates its runtime module and Cargo directives",
+      (request, completion),
+      "the process entrypoint emits Cargo directives without compiler output during bootstrap",
       |subject| {
-        (
-          subject.2.as_ref().is_ok_and(|output| {
-            (
-              output.status.success(),
-              output
-                .stdout
-                .split(|byte| *byte == b'\n')
-                .any(|line| line.ends_with(b"cargo:rustc-check-cfg=cfg(thiserror_nightly_testing)")),
-            ) == (true, true)
-          }),
-          subject.3.as_ref().is_ok_and(fs::Metadata::is_file),
-        ) == (true, true)
+        subject.1.as_ref().is_ok_and(|output| {
+          output.status.success()
+            && output
+              .stdout
+              .split(|byte| *byte == b'\n')
+              .any(|line| line.ends_with(b"cargo:rustc-check-cfg=cfg(thiserror_nightly_testing)"))
+        })
       },
     )
     .map(drop)

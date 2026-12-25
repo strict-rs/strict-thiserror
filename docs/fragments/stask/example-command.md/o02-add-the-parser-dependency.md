@@ -1,19 +1,11 @@
 ## Add the parser dependency
 
-Declare `bpaf` and `template-core` in the root `Cargo.toml`, because this workspace does not otherwise depend on them directly.
-
-```toml
-[workspace.dependencies]
-bpaf = { version = "0.10.0", default-features = false, git = "https://github.com/strict-rs/strict-bpaf.git", branch = "async" }
-template-core = { version = "0.5.1", git = "https://github.com/earthlings-dev/template-rs.git", branch = "main" }
-```
-
-Add `bpaf`, `thiserror` and `template-core` to the `stask` dependencies for the parser, its typed registration errors and the command output.
+Extend `[dependencies]` in the independent `stask/Cargo.toml`. Keep `publish = false` on the runner. Use the same `bpaf` and `template-core` sources as `template-stask` so the parser and handler share types with the runner. Use `thiserror` for typed registration errors. Check the selected versions on `cargo-strict` before refreshing `stask/Cargo.lock`. Use the parent path for the local error derive.
 
 ```toml
 [dependencies]
-bpaf.workspace = true
-thiserror.workspace = true
-template-core.workspace = true
-template-stask.workspace = true
+bpaf = { version = "0.10.1", registry = "cargo-strict", default-features = false }
+template-core = { version = "0.17.1", registry = "cargo-strict" }
+template-stask = { version = "0.17.1", registry = "cargo-strict" }
+thiserror = { path = ".." }
 ```
