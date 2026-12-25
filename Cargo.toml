@@ -54,7 +54,7 @@ exclude = ["stask"]
 resolver = "3"
 
 [workspace.package]
-version = "2.1.2"
+version = "2.1.3"
 edition = "2024"
 rust-version = "1.100"
 authors = ["David Tolnay <dtolnay@gmail.com>", "Takumi Shimada <hello@takumi.earth>"]
@@ -66,8 +66,8 @@ readme = "README.md"
 publish = ["cargo-upgrade"]
 
 [workspace.dependencies]
-thiserror = { path = ".", version = "2.1.2", registry = "cargo-upgrade", default-features = false }
-thiserror-impl = { path = "impl", version = "=2.1.2", registry = "cargo-upgrade" }
+thiserror = { path = ".", version = "2.1.3", registry = "cargo-upgrade", default-features = false }
+thiserror-impl = { path = "impl", version = "=2.1.3", registry = "cargo-upgrade" }
 anyhow = "1.0.105"
 proc-macro2 = { version = "1.0.111", registry = "cargo-upgrade", features = ["span-locations"] }
 quote = { version = "1.0.50", registry = "cargo-upgrade" }

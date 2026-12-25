@@ -43,6 +43,23 @@ fn try_expand(input: &DeriveInput) -> Result<TokenStream> {
   })
 }
 
+fn infer_source_bounds(bounds: &mut InferredBounds, field: &Field, transparent: bool) {
+  if !field.needs_inferred_bounds {
+    return;
+  }
+  let ty = if transparent {
+    field.ty
+  } else {
+    unoptional_type(field.ty)
+  };
+  // A transparent variant and an explicit source can share a field type.
+  // Insert each bound separately so their common Error bound appears once.
+  bounds.insert(ty, quote!(::thiserror::#private::Error));
+  if !transparent {
+    bounds.insert(ty, quote!('static));
+  }
+}
+
 fn impl_struct(input: Struct) -> TokenStream {
   let ty = call_site_ident(&input.ident);
   let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
@@ -50,19 +67,14 @@ fn impl_struct(input: Struct) -> TokenStream {
 
   let source_body = if let Some(transparent_attr) = &input.attrs.transparent {
     let only_field = &input.fields[0];
-    if only_field.needs_inferred_bounds {
-      error_inferred_bounds.insert(only_field.ty, quote!(::thiserror::#private::Error));
-    }
+    infer_source_bounds(&mut error_inferred_bounds, only_field, true);
     let member = &only_field.member;
     Some(quote_spanned! {transparent_attr.span=>
         ::thiserror::#private::Error::source(self.#member.as_dyn_error())
     })
   } else if let Some(source_field) = input.source_field() {
     let source = &source_field.member;
-    if source_field.needs_inferred_bounds {
-      let ty = unoptional_type(source_field.ty);
-      error_inferred_bounds.insert(ty, quote!(::thiserror::#private::Error + 'static));
-    }
+    infer_source_bounds(&mut error_inferred_bounds, source_field, false);
     let asref = if type_is_option(source_field.ty) {
       Some(quote_spanned!(source.span()=> .as_ref()?))
     } else {
@@ -244,9 +256,7 @@ fn impl_enum(input: Enum) -> TokenStream {
       let ident = &variant.ident;
       if let Some(transparent_attr) = &variant.attrs.transparent {
         let only_field = &variant.fields[0];
-        if only_field.needs_inferred_bounds {
-          error_inferred_bounds.insert(only_field.ty, quote!(::thiserror::#private::Error));
-        }
+        infer_source_bounds(&mut error_inferred_bounds, only_field, true);
         let member = &only_field.member;
         let source = quote_spanned! {transparent_attr.span=>
             ::thiserror::#private::Error::source(transparent.as_dyn_error())
@@ -256,10 +266,7 @@ fn impl_enum(input: Enum) -> TokenStream {
         }
       } else if let Some(source_field) = variant.source_field() {
         let source = &source_field.member;
-        if source_field.needs_inferred_bounds {
-          let ty = unoptional_type(source_field.ty);
-          error_inferred_bounds.insert(ty, quote!(::thiserror::#private::Error + 'static));
-        }
+        infer_source_bounds(&mut error_inferred_bounds, source_field, false);
         let asref = if type_is_option(source_field.ty) {
           Some(quote_spanned!(source.span()=> .as_ref()?))
         } else {
@@ -573,9 +580,8 @@ fn type_is_option(ty: &Type) -> bool {
   type_parameter_of_option(ty).is_some()
 }
 
-fn unoptional_type(ty: &Type) -> TokenStream {
-  let unoptional = type_parameter_of_option(ty).unwrap_or(ty);
-  quote!(#unoptional)
+fn unoptional_type(ty: &Type) -> &Type {
+  type_parameter_of_option(ty).unwrap_or(ty)
 }
 
 fn type_parameter_of_option(ty: &Type) -> Option<&Type> {
@@ -601,5 +607,59 @@ fn type_parameter_of_option(ty: &Type) -> Option<&Type> {
   match &bracketed.args[0] {
     GenericArgument::Type(arg) => Some(arg),
     _ => None,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use syn::Item;
+  use syn::Type;
+  use syn::TypeParamBound;
+  use syn::WherePredicate;
+  use syn::parse_quote;
+
+  #[test]
+  fn shared_source_types_infer_each_bound_once() -> syn::Result<()> {
+    let input = parse_quote! {
+      enum Failure<E, F, G> {
+        #[error(transparent)]
+        Forward(E),
+        #[error("optional")]
+        Optional(#[source] Option<E>),
+        #[error("explicit")]
+        Explicit(#[source] F),
+        #[error(transparent)]
+        Delegate(F),
+        #[error(transparent)]
+        Borrowed(G),
+      }
+    };
+    let expansion = syn::parse2::<syn::File>(super::try_expand(&input)?)?;
+    let clause = expansion
+      .items
+      .iter()
+      .find_map(|item| {
+        let Item::Impl(implementation) = item else { return None };
+        let (path, _) = implementation.trait_.as_ref()?;
+        (path.segments.last()?.ident == "Error").then_some(implementation.generics.where_clause.as_ref()?)
+      })
+      .ok_or_else(|| syn::Error::new_spanned(&input, "missing Error predicates"))?;
+    for (name, needs_static) in [("E", true), ("F", true), ("G", false)] {
+      let mut predicates = clause.predicates.iter().filter_map(|predicate| {
+        let WherePredicate::Type(predicate) = predicate else { return None };
+        let Type::Path(ty) = &predicate.bounded_ty else { return None };
+        ty.path.is_ident(name).then_some(&predicate.bounds)
+      });
+      let mut bounds = predicates.next().ok_or_else(|| syn::Error::new_spanned(clause, name))?.iter();
+      assert!(predicates.next().is_none(), "multiple predicates for {name}");
+      assert!(
+        matches!(bounds.next(), Some(TypeParamBound::Trait(bound)) if bound.path.segments.last().is_some_and(|segment| segment.ident == "Error"))
+      );
+      if needs_static {
+        assert!(matches!(bounds.next(), Some(TypeParamBound::Lifetime(lifetime)) if lifetime.ident == "static"));
+      }
+      assert!(bounds.next().is_none(), "unexpected extra bound for {name}");
+    }
+    Ok(())
   }
 }

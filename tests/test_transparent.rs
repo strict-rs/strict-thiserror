@@ -111,6 +111,26 @@ fn test_transparent_enum_generic() {
 }
 
 #[test]
+fn shared_generic_source_preserves_each_variant_boundary() {
+  #[derive(Error, Debug)]
+  enum Failure<E> {
+    #[error(transparent)]
+    Forward(E),
+    #[error("explicit")]
+    Explicit(#[source] E),
+    #[error("optional")]
+    Optional(#[source] Option<E>),
+  }
+
+  let forwarded = Failure::Forward(io::Error::other("leaf"));
+  assert_eq!(forwarded.to_string(), "leaf");
+  assert!(forwarded.source().is_none());
+  assert_io_source(&Failure::Explicit(io::Error::other("direct")), "explicit", "direct");
+  assert_io_source(&Failure::Optional(Some(io::Error::other("present"))), "optional", "present");
+  assert!(Failure::<io::Error>::Optional(None).source().is_none());
+}
+
+#[test]
 fn test_anyhow() {
   #[derive(Error, Debug)]
   #[error(transparent)]
