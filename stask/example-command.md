@@ -8,7 +8,7 @@ This example adds `just x release-notes -- --since <REF>` without changing the `
 
 ## Add the parser dependency
 
-Extend `[dependencies]` in the independent `stask/Cargo.toml`. Keep `publish = false` on the runner. Use the same `bpaf` and `template-core` sources as `template-stask` so the parser and handler share types with the runner. Use `thiserror` for typed registration errors. Check the selected versions on `cargo-strict` before refreshing `stask/Cargo.lock`. Use the parent path for the local error derive.
+Keep `publish = false` in the independent `stask/Cargo.toml` and move `template-core` from `[dev-dependencies]` to `[dependencies]` for the handler. Match the parser and handler sources used by `template-stask`. Select the local `thiserror` runtime by its parent path. Its exact derive dependency must resolve to the sibling `impl` directory. Check the external providers on `cargo-strict` before refreshing `stask/Cargo.lock`.
 
 ```toml
 [dependencies]
@@ -20,7 +20,7 @@ thiserror = { path = ".." }
 
 ## Register the command
 
-Replace the empty registry in `stask/src/extensions.rs` with the parser, command, and handler.
+Replace the empty registry in `stask/src/extensions.rs` with a typed command and handler. Update the test's `RegistryOutcome` alias to `Result<template_stask::ExtensionCommandSet, extensions::RegistrationError>` so the assertion retains both possible registration failures.
 
 ```rust
 //! Consumer-owned registry for `just x <name>` commands.

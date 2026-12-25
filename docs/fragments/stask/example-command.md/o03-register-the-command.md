@@ -1,6 +1,6 @@
 ## Register the command
 
-Replace the empty registry in `stask/src/extensions.rs` with the parser, command, and handler.
+Replace the empty registry in `stask/src/extensions.rs` with a typed command and handler. Update the test's `RegistryOutcome` alias to `Result<template_stask::ExtensionCommandSet, extensions::RegistrationError>` so the assertion retains both possible registration failures.
 
 ```rust
 //! Consumer-owned registry for `just x <name>` commands.

@@ -26,7 +26,7 @@ resolver = "3"
 template-stask = { version = "0.17.1", registry = "cargo-strict" }
 
 [dev-dependencies]
-strict-test-support = { version = "0.5.2", registry = "cargo-strict" }
+strict-test-support = { version = "0.5.3", registry = "cargo-strict" }
 template-core = { version = "0.17.1", registry = "cargo-strict" }
 
 [patch.cargo-strict]
@@ -43,7 +43,7 @@ thiserror = { path = ".." }
 thiserror-impl = { path = "../impl" }
 
 [patch.strict]
-logos = { version = "0.17.1", registry = "cargo-strict" }
+logos = { version = "0.17.2", registry = "cargo-strict" }
 thiserror = { path = ".." }
 parking_lot = { version = "0.13.4", registry = "cargo-upgrade" }
 taplo = { version = "0.16.2", registry = "cargo-strict" }
