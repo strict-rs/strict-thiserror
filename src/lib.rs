@@ -1,13 +1,7 @@
-//! [![github]](https://github.com/dtolnay/thiserror)&ensp;[![crates-io]](https://crates.io/crates/thiserror)&ensp;[![docs-rs]](https://docs.rs/thiserror)
+//! # Derive the standard error traits
 //!
-//! [github]: https://img.shields.io/badge/github-8da0cb?style=for-the-badge&labelColor=555555&logo=github
-//! [crates-io]: https://img.shields.io/badge/crates.io-fc8d62?style=for-the-badge&labelColor=555555&logo=rust
-//! [docs-rs]: https://img.shields.io/badge/docs.rs-66c2a5?style=for-the-badge&labelColor=555555&logo=docs.rs
-//!
-//! <br>
-//!
-//! This library provides a convenient derive macro for the standard library's
-//! [`std::error::Error`] trait.
+//! Import [`Error`] from the [Strict fork](https://github.com/strict-rs/strict-thiserror)
+//! on `cargo-strict`. The runtime selects a compatible derive on the same minor line.
 //!
 //! <br>
 //!
@@ -157,7 +151,7 @@
 //!
 //! - The Error trait's [`provide()`] method is implemented to provide whichever field has a type
 //!   named `Backtrace`, if any, as a [`std::backtrace::Backtrace`]. Using `Backtrace` in errors
-//!   requires a nightly compiler with Rust version 1.73 or newer.
+//!   requires a nightly compiler with `error_generic_member_access`.
 //!
 //!   ```rust
 //!   # const IGNORE: &str = stringify! {
@@ -174,7 +168,7 @@
 //! - If a field is both a source (named `source`, or has `#[source]` or `#[from]` attribute) *and*
 //!   is marked `#[backtrace]`, then the Error trait's [`provide()`] method is forwarded to the
 //!   source's `provide` so that both layers of the error share the same backtrace. The
-//!   `#[backtrace]` attribute requires a nightly compiler with Rust version 1.73 or newer.
+//!   `#[backtrace]` attribute requires a nightly compiler with `error_generic_member_access`.
 //!
 //!   ```rust
 //!   # const IGNORE: &str = stringify! {
@@ -238,7 +232,7 @@
 //!       // Accessors for anything we do want to expose publicly.
 //!   }
 //!
-//!   // Private and free to change across minor version of the crate.
+//!   // Private and free to change across minor versions of the crate.
 //!   #[derive(Error, Debug)]
 //!   enum ErrorRepr {
 //!       # /*
@@ -255,7 +249,6 @@
 //! [`Display`]: std::fmt::Display
 
 #![no_std]
-#![doc(html_root_url = "https://docs.rs/thiserror/2.1.0")]
 #![cfg_attr(error_generic_member_access, feature(error_generic_member_access))]
 
 #[cfg(all(thiserror_nightly_testing, not(error_generic_member_access)))]
@@ -278,7 +271,6 @@ mod var;
 
 pub use thiserror_impl::Error;
 
-/// Assemble the versioned runtime contract consumed by generated implementations.
-mod private;
-
-include!(concat!(env!("OUT_DIR"), "/private.rs"));
+/// Helpers for all compatible derive patches in this minor line.
+#[doc(hidden)]
+pub mod __private;

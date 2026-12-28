@@ -44,6 +44,7 @@ mod tests {
   use syn::Item;
   use syn::ItemImpl;
   use syn::LitStr;
+  use syn::WhereClause;
 
   /// One complete original input and every native operation outcome used by its assertion.
   struct ExpansionObservation {
@@ -119,6 +120,17 @@ mod tests {
     })
   }
 
+  /// Preserve declaration order while separating generated implementations from diagnostics.
+  fn generated_impls(file: &File) -> impl Iterator<Item = &ItemImpl> {
+    file.items.iter().filter_map(|item| {
+      if let Item::Impl(ref implementation) = *item {
+        Some(implementation)
+      } else {
+        None
+      }
+    })
+  }
+
   /// Inspect primary diagnostics and original bounds while retaining every complete subject.
   #[allow(
     clippy::single_call_fn,
@@ -133,17 +145,7 @@ mod tests {
       (Some(expected), &[Ok(ref message)]) => message.value() == expected,
       (None | Some(_), _) => false,
     };
-    let implementations = file
-      .items
-      .iter()
-      .filter_map(|item| {
-        if let Item::Impl(ref implementation) = *item {
-          Some(implementation)
-        } else {
-          None
-        }
-      })
-      .collect::<Vec<_>>();
+    let implementations = generated_impls(file).collect::<Vec<_>>();
     diagnostic_matches && implementations.len() == 2 && original_bounds_remain(declaration, &implementations)
   }
 
@@ -182,6 +184,49 @@ mod tests {
       "derivation preserves native diagnostics, valid implementations, and original bounds",
       |batch| batch.iter().all(expansion_follows_contract),
     )
+  }
+
+  /// Source inference merges the trait and lifetime independently in both variant orders.
+  #[test]
+  fn shared_sources_infer_each_bound_once() -> Result<(), PredicateFailure<Vec<ExpansionObservation>>> {
+    let observed = ensure_expansions(&[(
+      quote! {
+        enum Failure<E, F, G> {
+          #[error(transparent)]
+          Forward(E),
+          #[error("optional")]
+          Optional(#[source] Option<E>),
+          #[error("explicit")]
+          Explicit(#[source] F),
+          #[error(transparent)]
+          Delegate(F),
+          #[error(transparent)]
+          Borrowed(G),
+        }
+      },
+      None,
+    )])?;
+    let expected = syn::parse2::<WhereClause>(quote! {
+      where E: ::thiserror::__private::Error + 'static,
+            F: ::thiserror::__private::Error + 'static,
+            G: ::thiserror::__private::Error,
+            Self: ::core::fmt::Debug + ::core::fmt::Display
+    });
+    ensure_that(
+      observed,
+      "each source type has one predicate and only exposed sources require a static lifetime",
+      |batch| {
+        let Some(file) = batch.first().and_then(|observation| observation.parsed.as_ref().ok()) else {
+          return false;
+        };
+        let clause = generated_impls(file).find_map(|implementation| {
+          let path = &implementation.trait_.as_ref()?.0;
+          (path.segments.last()?.ident == "Error").then_some(implementation.generics.where_clause.as_ref()?)
+        });
+        expected.as_ref().is_ok_and(|predicate| clause == Some(predicate))
+      },
+    )
+    .map(drop)
   }
 
   /// Invalid container attributes preserve diagnostics and original generic predicates.

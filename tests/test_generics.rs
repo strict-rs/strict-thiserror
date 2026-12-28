@@ -22,6 +22,21 @@ mod tests {
   #[derive(Debug)]
   struct DebugOnly;
 
+  /// Closing-brace padding must infer only Debug for the first field.
+  #[derive(Debug, Error)]
+  #[error("{0:}<12?} {1:}^8x} {{escaped}}")]
+  struct BraceFill<T>(T, u8);
+
+  #[test]
+  fn closing_brace_fill_preserves_debug_and_escaped_braces() -> Result<(), PredicateFailure<BraceFill<DebugOnly>>> {
+    ensure_that(
+      BraceFill(DebugOnly, 255),
+      "the aligned fields require Debug and hexadecimal formatting without Display",
+      |error| error.to_string() == "DebugOnly }}}ff}}} {escaped}",
+    )
+    .map(drop)
+  }
+
   /// This payload supports Display while intentionally lacking Debug.
   struct DisplayOnly;
 

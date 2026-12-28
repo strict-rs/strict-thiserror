@@ -17,6 +17,44 @@ mod tests {
   use super::sources::ensure_io_source;
   use super::sources::has_io_source;
 
+  /// A single generic source can be delegated, exposed directly, or absent.
+  #[derive(Debug, Error)]
+  enum SharedSource<E> {
+    /// Delegate to the wrapped error's own source.
+    #[error(transparent)]
+    Forward(E),
+    /// Expose the wrapped error.
+    #[error("explicit")]
+    Explicit(#[source] E),
+    /// Expose the wrapped error when present.
+    #[error("optional")]
+    Optional(#[source] Option<E>),
+  }
+
+  /// Delegated, explicit, present, and absent sources with the same native error type.
+  type SharedSources = [SharedSource<IoError>; 4];
+
+  #[test]
+  fn generic_variants_share_bounds_but_keep_distinct_sources() -> Result<(), PredicateFailure<SharedSources>> {
+    let errors = [
+      SharedSource::Forward(IoError::from(ErrorKind::Interrupted)),
+      SharedSource::Explicit(IoError::from(ErrorKind::NotFound)),
+      SharedSource::Optional(Some(IoError::from(ErrorKind::InvalidInput))),
+      SharedSource::Optional(None),
+    ];
+    ensure_that(errors, "source delegation differs from direct exposure", |observed| {
+      let [ref delegated, ref direct, ref present, ref absent] = *observed;
+      delegated.source().is_none()
+        && delegated.to_string() == IoError::from(ErrorKind::Interrupted).to_string()
+        && direct.to_string() == "explicit"
+        && has_io_source(direct, ErrorKind::NotFound)
+        && present.to_string() == "optional"
+        && has_io_source(present, ErrorKind::InvalidInput)
+        && absent.source().is_none()
+    })
+    .map(drop)
+  }
+
   /// Native leaf and source-bearing variants share one transparent representation.
   #[derive(Debug, Error)]
   enum ErrorKindFixture {

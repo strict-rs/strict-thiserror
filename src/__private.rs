@@ -1,3 +1,6 @@
+//! Derive expansions in downstream crates access these exports by name.
+//! A patch of the derive must also work with the oldest runtime that admits it.
+
 #[doc(hidden)]
 pub use core::error::Error;
 #[cfg(feature = "std")]

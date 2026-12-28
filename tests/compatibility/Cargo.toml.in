@@ -1,0 +1,18 @@
+[package]
+name = "thiserror-downstream"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[[bin]]
+name = "consumer"
+path = "consumer.rs"
+
+[features]
+std = ["thiserror/std"]
+
+[dependencies]
+thiserror = { version = "2.1.2", registry = "cargo-strict", default-features = false }

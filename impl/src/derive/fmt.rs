@@ -30,7 +30,6 @@ use super::attr::Display;
 use super::attr::Trait;
 use super::unraw::IdentUnraw;
 use super::unraw::MemberUnraw;
-use crate::Private;
 
 impl Display<'_> {
   /// Render the selected formatting operation with the generator's hygienic formatter binding.
@@ -113,10 +112,15 @@ impl Display<'_> {
       let Some(member) = recognized else {
         continue;
       };
-      let Some((specifier, _tail)) = read.split_once('}') else {
+      let Some((specifier, suffix)) = read.split_once('}') else {
         return Ok(());
       };
-      let (bound, display_view) = format_bound(specifier);
+      let Some((bound, display_view)) = format_bound(specifier, suffix) else {
+        // Leave invalid references such as `{span.line}` for rustc. The final
+        // letter of the field name carries no formatting obligation.
+        out.push_str(&member.to_string());
+        continue;
+      };
       if member == *"self" && bound == Trait::Display {
         return Err(Error::new(
           span,
@@ -167,18 +171,29 @@ fn shorthand_member(
         span,
       }))
     }),
-    'a'..='z' | 'A'..='Z' | '_' => Ok(named_member_shorthand(read, out, span, named)),
+    character if character == '_' || unicode_ident::is_xid_start(character) => Ok(named_member_shorthand(read, out, span, named)),
     _ => Ok(None),
   }
 }
 
-/// Resolve the standard formatting trait and whether the runtime must select a display view.
+/// Resolve the formatting trait and display view for a valid argument boundary.
+/// Keep whitespace in the emitted string and ignore it only for bound selection.
 #[allow(
   clippy::single_call_fn,
   reason = "format specifier interpretation determines both the field bound and its runtime display adaptation"
 )]
-fn format_bound(specifier: &str) -> (Trait, bool) {
-  match specifier.chars().next_back() {
+fn format_bound(raw_specifier: &str, suffix: &str) -> Option<(Trait, bool)> {
+  let specifier = raw_specifier.trim();
+  if !specifier.is_empty() && !specifier.starts_with(':') {
+    return None;
+  }
+  // In `{field:}^8x}` the first closing brace fills the alignment padding.
+  let format = if raw_specifier == ":" && suffix.starts_with(['<', '^', '>']) {
+    suffix.split_once('}')?.0.trim_end()
+  } else {
+    specifier
+  };
+  Some(match format.chars().next_back() {
     Some('?') => (Trait::Debug, false),
     Some('o') => (Trait::Octal, false),
     Some('x') => (Trait::LowerHex, false),
@@ -189,7 +204,7 @@ fn format_bound(specifier: &str) -> (Trait, bool) {
     Some('E') => (Trait::UpperExp, false),
     Some(_) => (Trait::Display, false),
     None => (Trait::Display, true),
-  }
+  })
 }
 
 /// Build a hygienic formatting argument once, retaining its complete original field binding.
@@ -232,7 +247,7 @@ fn field_format_argument(
   let expression = if display_view {
     quote_spanned!(span=> #binding.as_display())
   } else if bound == Trait::Pointer {
-    quote!(::thiserror::#Private::Var(#binding))
+    quote!(::thiserror::__private::Var(#binding))
   } else {
     binding.into_token_stream()
   };
@@ -380,7 +395,7 @@ fn take_int<'a>(read: &mut &'a str) -> &'a str {
 )]
 fn take_ident<'a>(read: &mut &'a str) -> Option<&'a str> {
   let length = read
-    .find(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+    .find(|character| !unicode_ident::is_xid_continue(character))
     .unwrap_or(read.len());
   let (ident, rest) = read.split_at_checked(length)?;
   *read = rest;

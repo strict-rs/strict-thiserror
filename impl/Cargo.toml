@@ -1,11 +1,11 @@
 [package]
 name = "thiserror-impl"
-publish = ["strict"]
+publish = ["cargo-strict"]
 version.workspace = true
 authors.workspace = true
 description = "Implementation detail of the `thiserror` crate"
 edition = { workspace = true }
-readme.workspace = true
+readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
 license.workspace = true
@@ -19,6 +19,7 @@ proc-macro = true
 proc-macro2.workspace = true
 quote.workspace = true
 syn = { workspace = true, features = ["clone-impls", "derive", "full", "parsing", "printing", "proc-macro"] }
+unicode-ident.workspace = true
 
 [lints]
 workspace = true
