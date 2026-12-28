@@ -8,7 +8,6 @@ cov/
 /mutants.out/
 /mutants.out.old/
 **/*.bk
-Cargo.lock
 !/stask/Cargo.lock
 /stask/target/
 .idea/

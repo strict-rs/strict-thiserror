@@ -23,28 +23,21 @@ path = "src/main.rs"
 resolver = "3"
 
 [dependencies]
-template-stask = { version = "0.17.2", registry = "cargo-strict" }
+template-stask = { version = "0.18.0", registry = "cargo-strict" }
 
 [dev-dependencies]
-strict-test-support = { version = "0.5.4", registry = "cargo-strict" }
-template-core = { version = "0.17.2", registry = "cargo-strict" }
+strict-test-support = { version = "0.6.0", registry = "cargo-strict" }
+template-core = { version = "0.18.0", registry = "cargo-strict" }
 
 [patch.cargo-strict]
 thiserror = { path = ".." }
 
-[patch.cargo-upgrade]
-thiserror = { path = ".." }
-
 [patch.crates-io]
-proc-macro2 = { version = "1.0.113", registry = "cargo-upgrade" }
+proc-macro2 = { version = "1.0.114", registry = "cargo-upgrade" }
 quote = { version = "1.0.50", registry = "cargo-upgrade" }
-syn = { version = "3.0.14", registry = "cargo-upgrade" }
+syn = { version = "3.0.15", registry = "cargo-upgrade" }
 thiserror = { path = ".." }
 thiserror-impl = { path = "../impl" }
-
-[patch.strict]
-logos = { version = "0.17.3", registry = "cargo-strict" }
-thiserror = { path = ".." }
 
 # ═════════════════════════════════════════════════════════════════════════════
 # Lint policy — rustc
