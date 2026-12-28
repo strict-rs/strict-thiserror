@@ -1,4 +1,4 @@
-schema-version = "0.3.1"
+schema-version = "0.4.2"
 
 [template]
 id = "rust-template"
@@ -17,13 +17,8 @@ defaults = []
 keys = []
 elements = []
 
-[deviations.justfile]
+[guidance]
+regenerate = true
 
-[[deviations.justfile.recipes]]
-file = "justfile"
-name = "x"
-reason = "strict-thiserror retains a repository-specific extension seam while standard workflows use the installed template binary"
-
-[adoption]
-completed-stage = "strict"
-resolution = "live"
+[repository]
+stage = "upgrade"
